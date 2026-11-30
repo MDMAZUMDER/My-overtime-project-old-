@@ -3,9 +3,9 @@ import { useStrings } from "../hooks/useStrings";
 import { StorageService } from "../services/storage";
 import { OvertimeEntry } from "../types/app";
 import { useNavigate, useParams, useLocation } from "react-router-dom";
-import { ArrowLeft, Save, TrendingUp, BarChart3, Calendar as CalendarIcon, ChevronRight } from "lucide-react";
+import { ArrowLeft, Save, TrendingUp, BarChart3, Calendar as CalendarIcon, ChevronRight, Clock } from "lucide-react";
 import { format, parseISO } from "date-fns";
-import { calculateHourlyRate, getBarChartData } from "../lib/calculations";
+import { calculateHourlyRate, getBarChartData, hoursAndMinutesToDecimal, decimalToHoursAndMinutes, formatDuration } from "../lib/calculations";
 import { useFirebase } from "../components/FirebaseProvider";
 import { db, doc, setDoc, serverTimestamp, handleFirestoreError, OperationType } from "../firebase";
 import { ValidationTooltip } from "../components/ui/ValidationTooltip";
@@ -41,6 +41,8 @@ export default function AddEntry() {
     hours: 0,
     note: "",
   });
+  const [hoursInput, setHoursInput] = useState<string>("");
+  const [minutesInput, setMinutesInput] = useState<string>("");
   const [showCalendar, setShowCalendar] = useState(false);
   const [showValidation, setShowValidation] = useState<{ field: string | null, message: string | null }>({ field: null, message: null });
   const validationTimer = useRef<NodeJS.Timeout | null>(null);
@@ -57,13 +59,23 @@ export default function AddEntry() {
       const found = localEntries.find(e => e.id === id);
       if (found) {
         setEntry(found);
+        const { hours, minutes } = decimalToHoursAndMinutes(found.hours);
+        setHoursInput(hours > 0 ? String(hours) : "");
+        setMinutesInput(minutes > 0 ? String(minutes) : "");
       }
     }
   }, [id]);
 
+  const parsedHours = Math.max(0, parseInt(hoursInput || "0", 10) || 0);
+  const parsedMinutes = Math.min(59, Math.max(0, parseInt(minutesInput || "0", 10) || 0));
+  const totalDecimalHours = useMemo(
+    () => hoursAndMinutesToDecimal(parsedHours, parsedMinutes),
+    [parsedHours, parsedMinutes]
+  );
+
   const handleSave = async (e: FormEvent) => {
     e.preventDefault();
-    if (!entry.date || !entry.hours || entry.hours <= 0) {
+    if (!entry.date || totalDecimalHours <= 0) {
       triggerValidation('hours', STRINGS.addEntry.invalidInput);
       return;
     }
@@ -72,7 +84,7 @@ export default function AddEntry() {
     const newEntry: OvertimeEntry = {
       id: entryId,
       date: entry.date,
-      hours: Number(entry.hours),
+      hours: totalDecimalHours,
       rate: entry.rate || hourlyRate, // Save current rate
       note: entry.note || "",
       status: 'pending'
@@ -141,25 +153,106 @@ export default function AddEntry() {
           </button>
         </div>
 
-        <div className="space-y-2 relative">
-          <label className="text-sm font-medium text-on-surface-variant ml-1">
-            {STRINGS.addEntry.hoursLabel}
-          </label>
-          <input
-            type="number"
-            step="0.5"
-            required
-            onInvalid={(e) => {
-              e.preventDefault();
-              triggerValidation('hours', STRINGS.common.requiredField);
-            }}
-            onInput={(e) => (e.target as HTMLInputElement).setCustomValidity("")}
-            min="0.5"
-            placeholder={STRINGS.addEntry.hoursPlaceholder}
-            value={entry.hours || ""}
-            onChange={(e) => setEntry({ ...entry, hours: parseFloat(e.target.value) || 0 })}
-            className="w-full bg-surface border border-outline rounded-xl px-4 py-3 focus:outline-none focus:ring-2 focus:ring-primary transition-all"
-          />
+        <div className="space-y-3 relative">
+          <div className="flex items-center justify-between">
+            <label className="text-sm font-medium text-on-surface-variant ml-1">
+              {STRINGS.addEntry.hoursLabel}
+            </label>
+            {totalDecimalHours > 0 && (
+              <span className="inline-flex items-center gap-1.5 text-xs font-bold text-primary bg-primary/10 px-2.5 py-1 rounded-full">
+                <Clock className="w-3.5 h-3.5" />
+                {formatDuration(totalDecimalHours, STRINGS.addEntry.hoursUnit, STRINGS.addEntry.minutesUnit)}
+                {hourlyRate > 0 && (
+                  <span className="opacity-80">
+                    • {settings.overtime.currency} {(totalDecimalHours * hourlyRate).toFixed(2)}
+                  </span>
+                )}
+              </span>
+            )}
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-1">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-on-surface-variant/70 ml-1">
+                {STRINGS.addEntry.hoursInputLabel}
+              </span>
+              <div className="relative">
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  min="0"
+                  max="24"
+                  step="1"
+                  placeholder={STRINGS.addEntry.hoursPlaceholder}
+                  value={hoursInput}
+                  onChange={(e) => {
+                    const raw = e.target.value;
+                    if (raw === "") {
+                      setHoursInput("");
+                      return;
+                    }
+                    const val = Math.min(24, Math.max(0, parseInt(raw, 10) || 0));
+                    setHoursInput(String(val));
+                  }}
+                  className="w-full bg-surface border border-outline rounded-xl px-4 py-3 pr-12 focus:outline-none focus:ring-2 focus:ring-primary transition-all font-bold"
+                />
+                <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-bold text-on-surface-variant/60 pointer-events-none">
+                  {STRINGS.addEntry.hoursUnit}
+                </span>
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-on-surface-variant/70 ml-1">
+                {STRINGS.addEntry.minutesInputLabel}
+              </span>
+              <div className="relative">
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  min="0"
+                  max="59"
+                  step="1"
+                  placeholder={STRINGS.addEntry.minutesPlaceholder}
+                  value={minutesInput}
+                  onChange={(e) => {
+                    const raw = e.target.value;
+                    if (raw === "") {
+                      setMinutesInput("");
+                      return;
+                    }
+                    const val = Math.min(59, Math.max(0, parseInt(raw, 10) || 0));
+                    setMinutesInput(String(val));
+                  }}
+                  className="w-full bg-surface border border-outline rounded-xl px-4 py-3 pr-14 focus:outline-none focus:ring-2 focus:ring-primary transition-all font-bold"
+                />
+                <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-bold text-on-surface-variant/60 pointer-events-none">
+                  {STRINGS.addEntry.minutesUnit}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 pt-1">
+            {[0, 15, 30, 45].map((mins) => {
+              const isSelected = parsedMinutes === mins && (mins > 0 || minutesInput !== "");
+              return (
+                <button
+                  key={mins}
+                  type="button"
+                  onClick={() => setMinutesInput(mins === 0 ? "" : String(mins))}
+                  className={`flex-1 py-1.5 rounded-xl text-xs font-bold border transition-all active:scale-95 ${
+                    isSelected
+                      ? "bg-primary text-on-primary border-primary shadow-sm"
+                      : "bg-surface border-outline/30 text-on-surface-variant hover:border-primary/40"
+                  }`}
+                >
+                  {mins} {STRINGS.addEntry.minutesUnit}
+                </button>
+              );
+            })}
+          </div>
+
           <ValidationTooltip 
             isVisible={showValidation.field === 'hours'} 
             message={showValidation.message} 
@@ -222,7 +315,7 @@ export default function AddEntry() {
                         <div className="flex items-center space-x-2">
                           <div className="w-2 h-2 rounded-full bg-primary" />
                           <p className="text-sm font-bold text-on-surface">
-                            {payload[0].value} {STRINGS.dashboard.hours}
+                            {formatDuration(Number(payload[0].value || 0), STRINGS.addEntry.hoursUnit, STRINGS.addEntry.minutesUnit)}
                           </p>
                         </div>
                       </div>

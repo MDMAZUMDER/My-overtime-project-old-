@@ -4,7 +4,7 @@ import { StorageService } from "../services/storage";
 import { UserProfile, OvertimeEntry } from "../types/app";
 import { User, TrendingUp, Clock, Calendar as CalendarIcon, ChevronRight } from "lucide-react";
 import { Link, useNavigate } from "react-router-dom";
-import { calculateTotalStats } from "../lib/calculations";
+import { calculateTotalStats, formatDuration } from "../lib/calculations";
 import Logo from "../components/Logo";
 import { Tooltip } from "../components/ui/Tooltip";
 
@@ -82,7 +82,7 @@ export default function Dashboard() {
                 {STRINGS.dashboard.totalHours}
               </p>
               <p className="text-on-primary-container text-2xl font-bold">
-                {stats.totalHours.toFixed(1)}h
+                {formatDuration(stats.totalHours, STRINGS.addEntry.hoursUnit, STRINGS.addEntry.minutesUnit)}
               </p>
             </div>
           </div>
@@ -138,7 +138,9 @@ export default function Dashboard() {
                     <p className="text-sm font-bold text-on-surface">
                       {formatDate(entry.date)}
                     </p>
-                    <p className="text-[10px] text-on-surface-variant opacity-50">{entry.hours} {STRINGS.dashboard.hours}</p>
+                    <p className="text-[10px] text-on-surface-variant opacity-50">
+                      {formatDuration(entry.hours, STRINGS.addEntry.hoursUnit, STRINGS.addEntry.minutesUnit)}
+                    </p>
                   </div>
                 </div>
                 <div className="text-right">

@@ -5,7 +5,7 @@ import { StorageService } from "../services/storage";
 import { OvertimeEntry, HistoryEntry } from "../types/app";
 import { Calendar, Clock, FileText, Trash2, Edit2, AlertCircle, TrendingUp, Download, Share2, Loader2, ArrowLeft, History, CheckCircle2 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
-import { calculateTotalStats, calculateHourlyRate } from "../lib/calculations";
+import { calculateTotalStats, calculateHourlyRate, formatDuration } from "../lib/calculations";
 import { PDFService } from "../services/pdf";
 import { Tooltip } from "../components/ui/Tooltip";
 import { useFirebase } from "../components/FirebaseProvider";
@@ -230,7 +230,9 @@ export default function Reports() {
             </div>
             <div className="text-right">
               <p className="text-[10px] font-bold text-on-surface-variant uppercase tracking-[0.2em] mb-1 opacity-60">{STRINGS.dashboard.totalHours}</p>
-              <p className="text-xl font-bold text-on-surface">{overallStats.totalHours.toFixed(1)}<span className="text-xs ml-0.5 opacity-40">h</span></p>
+              <p className="text-xl font-bold text-on-surface">
+                {formatDuration(overallStats.totalHours, STRINGS.addEntry.hoursUnit, STRINGS.addEntry.minutesUnit)}
+              </p>
             </div>
           </div>
 
@@ -308,7 +310,9 @@ export default function Reports() {
                 <div className="grid grid-cols-2 gap-2">
                   <div className="bg-surface/50 p-2 rounded-xl text-center">
                     <p className="text-[10px] text-on-surface-variant uppercase font-bold opacity-60">{STRINGS.dashboard.totalHours}</p>
-                    <p className="text-sm font-bold text-primary">{item.totalHours.toFixed(1)}h</p>
+                    <p className="text-sm font-bold text-primary">
+                      {formatDuration(item.totalHours, STRINGS.addEntry.hoursUnit, STRINGS.addEntry.minutesUnit)}
+                    </p>
                   </div>
                   <div className="bg-surface/50 p-2 rounded-xl text-center">
                     <p className="text-[10px] text-on-surface-variant uppercase font-bold opacity-60">{STRINGS.reports.otEarnings}</p>
@@ -324,7 +328,9 @@ export default function Reports() {
                         <div className="flex items-center space-x-2">
                           <span className="font-bold text-on-surface-variant">{formatDate(subEntry.date)}</span>
                           <span className="opacity-40">|</span>
-                          <span className="text-primary font-medium">{subEntry.hours}h</span>
+                          <span className="text-primary font-medium">
+                            {formatDuration(subEntry.hours, STRINGS.addEntry.hoursUnit, STRINGS.addEntry.minutesUnit)}
+                          </span>
                         </div>
                         <span className="text-secondary opacity-80">
                           {settings.overtime.currency} {(subEntry.hours * (subEntry.rate || (item.totalEarnings / item.totalHours))).toFixed(2)}
@@ -497,10 +503,10 @@ function EntryCard({ entry, STRINGS, settings, onEdit, onDelete, formatDate, hou
             </p>
             <div className="flex items-center text-xs text-on-surface-variant opacity-70 mt-0.5">
               <Clock className="w-3 h-3 mr-1" />
-              <span>{entry.hours} {STRINGS.dashboard.hours}</span>
+              <span>{formatDuration(entry.hours, STRINGS.addEntry.hoursUnit, STRINGS.addEntry.minutesUnit)}</span>
               <span className="mx-2 opacity-30">|</span>
               <TrendingUp className="w-3 h-3 mr-1 text-primary" />
-              <span className="text-primary font-medium">{settings.overtime.currency} {(entry.hours * hourlyRate).toFixed(2)}</span>
+              <span className="text-primary font-medium">{settings.overtime.currency} {(entry.hours * (entry.rate || hourlyRate)).toFixed(2)}</span>
               {entry.status && (
                 <>
                   <span className="mx-2 opacity-30">|</span>

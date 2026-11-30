@@ -4,7 +4,7 @@ import { Capacitor } from '@capacitor/core';
 import { Filesystem, Directory } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
 import { OvertimeEntry, UserProfile, AppSettings } from '../types/app';
-import { calculateTotalStats, calculateHourlyRate } from '../lib/calculations';
+import { calculateTotalStats, calculateHourlyRate, formatDuration } from '../lib/calculations';
 
 export class PDFService {
   private static async blobToBase64(blob: Blob): Promise<string> {
@@ -169,7 +169,7 @@ export class PDFService {
     doc.setTextColor(107, 114, 128); // gray-500
     
     const summaryItems = [
-      { label: PDF_STRINGS.totalHours, value: `${stats.totalHours.toFixed(1)}h` },
+      { label: PDF_STRINGS.totalHours, value: formatDuration(stats.totalHours) },
       { label: PDF_STRINGS.otEarnings, value: `${currency} ${stats.totalEarnings.toLocaleString(undefined, { minimumFractionDigits: 2 })}` },
       { label: PDF_STRINGS.basicSalary, value: `${currency} ${settings.overtime.basicSalary.toLocaleString(undefined, { minimumFractionDigits: 2 })}` },
       { label: PDF_STRINGS.totalPayout, value: `${currency} ${(settings.overtime.basicSalary + stats.totalEarnings).toLocaleString(undefined, { minimumFractionDigits: 2 })}`, highlight: true }
@@ -224,7 +224,7 @@ export class PDFService {
         const entryEarnings = entry.hours * (entry.rate || hourlyRate);
         return [
           this.formatDate(entry.date),
-          `${entry.hours}h`,
+          `${formatDuration(entry.hours)}`,
           `${currency} ${entryEarnings.toFixed(2)}`,
           entry.note || '-'
         ];
@@ -277,28 +277,34 @@ export class PDFService {
         );
     }
 
-    const filename = `Overtime_Tracker_Report_${new Date().toISOString().split('T')[0]}.pdf`;
+    const rawName = (profile?.fullName || '')
+      .trim()
+      .replace(/[/\\?%*:|"<>]/g, '')
+      .replace(/\s+/g, ' ');
+
+    let shortName = '';
+    if (rawName) {
+      const words = rawName.split(' ');
+      for (const word of words) {
+        const candidate = shortName ? `${shortName}_${word}` : word;
+        if (candidate.length <= 15) {
+          shortName = candidate;
+        } else {
+          if (!shortName) shortName = word.slice(0, 15);
+          break;
+        }
+      }
+    }
+
+    const filename = shortName ? `${shortName}.pdf` : `Report.pdf`;
+    doc.setProperties({ title: shortName || 'Report' });
     const blob = doc.output('blob');
 
     return { blob, filename };
   }
 
   static async openPDF(blob: Blob, filename: string) {
-    if (Capacitor.isNativePlatform()) {
-      // On native, sharing is the best way to "open" as it lets user pick a viewer
-      await this.downloadPDF(blob, filename);
-    } else {
-      const url = URL.createObjectURL(blob);
-      try {
-        const newWindow = window.open(url, '_blank');
-        if (!newWindow) {
-          // Fallback to download if popup is blocked
-          this.downloadPDF(blob, filename);
-        }
-      } catch {
-        this.downloadPDF(blob, filename);
-      }
-    }
+    await this.downloadPDF(blob, filename);
   }
 
   static async downloadPDF(blob: Blob, filename: string) {
@@ -312,7 +318,7 @@ export class PDFService {
         });
         
         await Share.share({
-          title: 'Overtime Report',
+          title: filename.replace(/\.pdf$/i, ''),
           text: 'Your overtime report is ready.',
           files: [savedFile.uri], // Use 'files' array for actual file sharing
           dialogTitle: 'Save or Share Report',
@@ -325,8 +331,12 @@ export class PDFService {
       const link = document.createElement('a');
       link.href = url;
       link.download = filename;
+      document.body.appendChild(link);
       link.click();
-      URL.revokeObjectURL(url);
+      setTimeout(() => {
+        document.body.removeChild(link);
+        URL.revokeObjectURL(url);
+      }, 1000);
     }
   }
 

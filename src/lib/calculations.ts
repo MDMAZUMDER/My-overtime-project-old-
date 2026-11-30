@@ -1,5 +1,34 @@
 import { AppSettings, OvertimeEntry } from "../types/app";
 
+export const hoursAndMinutesToDecimal = (hours: number, minutes: number): number => {
+  const safeHours = Math.max(0, Math.floor(hours || 0));
+  const safeMinutes = Math.max(0, Math.floor(minutes || 0));
+  return Number((safeHours + safeMinutes / 60).toFixed(4));
+};
+
+export const decimalToHoursAndMinutes = (decimalHours: number): { hours: number; minutes: number } => {
+  const totalMinutes = Math.max(0, Math.round((decimalHours || 0) * 60));
+  return {
+    hours: Math.floor(totalMinutes / 60),
+    minutes: totalMinutes % 60,
+  };
+};
+
+export const formatDuration = (
+  decimalHours: number,
+  hourUnit: string = "h",
+  minuteUnit: string = "m"
+): string => {
+  const { hours, minutes } = decimalToHoursAndMinutes(decimalHours);
+  if (hours > 0 && minutes > 0) {
+    return `${hours}${hourUnit} ${minutes}${minuteUnit}`;
+  }
+  if (minutes > 0) {
+    return `${minutes}${minuteUnit}`;
+  }
+  return `${hours}${hourUnit}`;
+};
+
 export const calculateHourlyRate = (settings: AppSettings): number => {
   if (settings.overtime.useManualHourlyRate) {
     return settings.overtime.hourlyRate;
@@ -125,7 +154,7 @@ export const getBarChartData = (entries: OvertimeEntry[], days: number = 7) => {
     data.push({
       date: dateStr,
       label: d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }),
-      hours: totalHours
+      hours: Number(totalHours.toFixed(2))
     });
   }
   
