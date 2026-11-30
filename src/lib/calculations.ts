@@ -35,15 +35,11 @@ export const roundCurrency = (amount: number): number => {
 };
 
 export const calculateHourlyRate = (settings: AppSettings): number => {
-  if (settings.overtime.useManualHourlyRate) {
-    return Math.max(0, Number(settings.overtime.hourlyRate) || 0);
-  }
-  
   const basicSalary = Math.max(0, Number(settings.overtime.basicSalary) || 0);
   const workingDaysPerMonth = Math.max(0, Number(settings.overtime.workingDaysPerMonth) || 0);
   const workingHoursPerDay = Math.max(0, Number(settings.overtime.workingHoursPerDay) || 0);
   if (!basicSalary || !workingDaysPerMonth || !workingHoursPerDay) return 0;
-  
+
   // Basic hourly rate + 50% (1.5x)
   return (basicSalary / (workingDaysPerMonth * workingHoursPerDay)) * 1.5;
 };

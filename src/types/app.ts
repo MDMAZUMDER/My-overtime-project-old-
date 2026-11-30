@@ -60,12 +60,10 @@ export interface AppSettings {
     reminderMessage?: string;
   };
   overtime: {
-    hourlyRate: number;
     currency: Currency;
     basicSalary: number;
     workingDaysPerMonth: number;
     workingHoursPerDay: number;
-    useManualHourlyRate: boolean;
   };
   timeFormat: {
     use24h: boolean;
@@ -89,12 +87,10 @@ export const DEFAULT_SETTINGS: AppSettings = {
     reminderMessage: '',
   },
   overtime: {
-    hourlyRate: 0,
     currency: 'SAR',
     basicSalary: 0,
     workingDaysPerMonth: 30,
     workingHoursPerDay: 8,
-    useManualHourlyRate: false,
   },
   timeFormat: {
     use24h: true,
