@@ -17,6 +17,23 @@ export interface OvertimeEntry {
   rate?: number; // Store historical rate at the time of entry
   note?: string;
   status?: 'pending' | 'approved' | 'rejected';
+  updatedAt?: string; // ISO timestamp for conflict resolution
+  syncStatus?: 'synced' | 'pending'; // Local offline sync status
+}
+
+export interface SyncOperation {
+  id: string;
+  type: 'upsert_entry' | 'delete_entry' | 'save_profile' | 'close_calculation';
+  entityId: string;
+  payload?: any;
+  timestamp: string;
+}
+
+export interface SyncState {
+  status: 'idle' | 'syncing' | 'synced' | 'offline' | 'error';
+  pendingCount: number;
+  lastSyncedAt?: string;
+  error?: string;
 }
 
 export interface HistoryEntry {

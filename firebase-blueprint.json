@@ -2,40 +2,104 @@
   "entities": {
     "User": {
       "title": "User",
-      "description": "A user of the application",
+      "description": "A user profile document",
       "type": "object",
       "properties": {
-        "fullName": { "type": "string", "description": "The user's full name" },
-        "email": { "type": "string", "format": "email", "description": "The user's email address" },
-        "companyId": { "type": "string", "description": "The ID of the company the user belongs to" },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 100, "description": "The user's full name" },
+        "email": { "type": "string", "format": "email", "maxLength": 200, "description": "The user's email address" },
+        "companyName": { "type": "string", "maxLength": 120, "description": "Company display name" },
+        "employeeId": { "type": "string", "maxLength": 40, "description": "Employee identifier" },
+        "department": { "type": "string", "maxLength": 80, "description": "Employee department" },
+        "designation": { "type": "string", "maxLength": 80, "description": "Employee job title" },
+        "joinDate": { "type": "string", "maxLength": 30, "description": "Employment join date" },
+        "profilePhoto": { "type": "string", "maxLength": 700000, "description": "Base64-encoded profile avatar" },
+        "companyId": { "type": "string", "maxLength": 128, "description": "The ID of the connected company" },
         "role": { "type": "string", "enum": ["admin", "user"], "description": "The user's role" }
       },
       "required": ["fullName"]
     },
     "OvertimeEntry": {
       "title": "OvertimeEntry",
-      "description": "An individual overtime entry",
+      "description": "An individual overtime entry stored under users/{userId}/entries/{entryId}",
       "type": "object",
       "properties": {
-        "id": { "type": "string", "description": "The unique identifier for the entry" },
-        "userId": { "type": "string", "description": "The ID of the user who created the entry" },
-        "userEmail": { "type": "string", "format": "email", "description": "The email of the user who created the entry" },
-        "userName": { "type": "string", "description": "The name of the user who created the entry" },
-        "date": { "type": "string", "format": "date", "description": "The date of the overtime" },
-        "startTime": { "type": "string", "description": "The start time of the overtime" },
-        "endTime": { "type": "string", "description": "The end time of the overtime" },
-        "duration": { "type": "number", "description": "The duration of the overtime in hours" },
-        "description": { "type": "string", "description": "A description of the work performed" },
-        "status": { "type": "string", "enum": ["pending", "approved", "rejected"], "description": "The status of the entry" },
-        "createdAt": { "type": "string", "format": "date-time", "description": "When the entry was created" }
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$", "description": "Unique identifier for the entry" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$", "description": "Owner Firebase Auth UID" },
+        "date": { "type": "string", "format": "date", "maxLength": 30, "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "description": "Date of the overtime (YYYY-MM-DD)" },
+        "hours": { "type": "number", "description": "Decimal overtime hours (supports hours + minutes)" },
+        "rate": { "type": "number", "description": "Historical hourly overtime rate at entry time" },
+        "note": { "type": "string", "maxLength": 500, "description": "Optional work note" },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"], "description": "Approval status" },
+        "updatedAt": { "type": "string", "maxLength": 40, "description": "ISO timestamp of last modification" }
       },
-      "required": ["id", "userId", "date", "duration", "status"]
+      "required": ["id", "userId", "date", "hours"]
+    },
+    "HistoryEntry": {
+      "title": "HistoryEntry",
+      "description": "Closed overtime calculation period archived by a user",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$", "description": "History archive ID" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$", "description": "Owner Firebase Auth UID" },
+        "startDate": { "type": "string", "maxLength": 30, "description": "First entry date in period" },
+        "endDate": { "type": "string", "maxLength": 30, "description": "Last entry date in period" },
+        "totalHours": { "type": "number", "description": "Total hours in period" },
+        "totalEarnings": { "type": "number", "description": "Total earnings in period" },
+        "entries": { "type": "array", "description": "Archived overtime entries" },
+        "closedAt": { "type": "string", "maxLength": 40, "description": "ISO timestamp when closed" },
+        "userEmail": { "type": "string", "maxLength": 200, "description": "Optional user email" },
+        "userName": { "type": "string", "maxLength": 100, "description": "Optional user full name" }
+      },
+      "required": ["id", "userId", "startDate", "endDate", "totalHours", "totalEarnings", "entries", "closedAt"]
+    },
+    "Company": {
+      "title": "Company",
+      "description": "Registered company document",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 120, "description": "Company name" }
+      },
+      "required": ["name"]
+    },
+    "ConnectionRequest": {
+      "title": "ConnectionRequest",
+      "description": "User request to connect to a company via QR scan",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$", "description": "Requesting user UID" },
+        "companyId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$", "description": "Target company ID" },
+        "userName": { "type": "string", "maxLength": 100, "description": "User full name" },
+        "companyName": { "type": "string", "maxLength": 120, "description": "Company name" },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"], "description": "Request status" },
+        "createdAt": { "type": "string", "maxLength": 40, "description": "ISO creation timestamp" }
+      },
+      "required": ["userId", "companyId", "status", "createdAt"]
     }
   },
   "firestore": {
     "/users/{userId}": {
       "schema": "User",
-      "description": "User profiles"
+      "description": "User profiles (owner and server-controlled admins only)"
+    },
+    "/users/{userId}/entries/{entryId}": {
+      "schema": "OvertimeEntry",
+      "description": "User personal overtime entries"
+    },
+    "/history/{historyId}": {
+      "schema": "HistoryEntry",
+      "description": "Closed overtime calculation periods"
+    },
+    "/companies/{companyId}": {
+      "schema": "Company",
+      "description": "Companies available for QR code connection"
+    },
+    "/companies/{companyId}/entries/{entryId}": {
+      "schema": "OvertimeEntry",
+      "description": "Company-linked overtime entries"
+    },
+    "/connection_requests/{requestId}": {
+      "schema": "ConnectionRequest",
+      "description": "Employee-to-company connection requests"
     }
   }
 }

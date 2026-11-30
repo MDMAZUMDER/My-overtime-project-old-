@@ -3,17 +3,16 @@ import { useEffect, useState, useMemo } from "react";
 import { StorageService } from "../services/storage";
 import { UserProfile, OvertimeEntry } from "../types/app";
 import { User, TrendingUp, Clock, Calendar as CalendarIcon, ChevronRight } from "lucide-react";
-import { Link, useNavigate } from "react-router-dom";
-import { calculateTotalStats, formatDuration } from "../lib/calculations";
+import { Link } from "react-router-dom";
+import { calculateTotalStats, calculateEntryEarnings, getEffectiveEntryRate, formatDuration } from "../lib/calculations";
 import Logo from "../components/Logo";
 import { Tooltip } from "../components/ui/Tooltip";
 
 export default function Dashboard() {
   const STRINGS = useStrings();
-  const navigate = useNavigate();
   const [profile, setProfile] = useState<UserProfile | null>(StorageService.getProfile());
   const [entries, setEntries] = useState<OvertimeEntry[]>(StorageService.getEntries());
-  const settings = StorageService.getSettings();
+  const [settings, setSettings] = useState(StorageService.getSettings());
 
   useEffect(() => {
     const handleEntriesChange = () => setEntries(StorageService.getEntries());
@@ -25,6 +24,12 @@ export default function Dashboard() {
     const handleProfileChange = () => setProfile(StorageService.getProfile());
     window.addEventListener("profileChanged", handleProfileChange);
     return () => window.removeEventListener("profileChanged", handleProfileChange);
+  }, []);
+
+  useEffect(() => {
+    const handleSettingsChange = () => setSettings(StorageService.getSettings());
+    window.addEventListener("settingsChanged", handleSettingsChange);
+    return () => window.removeEventListener("settingsChanged", handleSettingsChange);
   }, []);
 
   const stats = useMemo(() => {
@@ -47,23 +52,19 @@ export default function Dashboard() {
 
   return (
     <div className="space-y-8 pb-24">
-      <header className="flex items-center justify-between">
+      <header className="flex items-center justify-between gap-2">
         <Logo iconSize={16} textSize="text-lg" />
-        <Link to="/profile" className="flex items-center space-x-2 bg-surface-variant/50 p-1 pr-3 rounded-full border border-outline/10">
+        <Link
+          to="/profile"
+          aria-label={STRINGS.profile.title}
+          className="flex items-center justify-center bg-surface-variant/50 p-1 rounded-full border border-outline/10"
+        >
           <div className="w-8 h-8 rounded-full bg-primary-container flex items-center justify-center overflow-hidden shrink-0">
             {profile?.profilePhoto ? (
               <img src={profile.profilePhoto} alt="Profile" className="w-full h-full object-cover" />
             ) : (
               <User className="w-5 h-5 text-on-primary-container opacity-40" />
             )}
-          </div>
-          <div className="text-left min-w-0 max-w-[120px]">
-            <p className="text-[10px] font-bold text-on-surface leading-tight truncate">
-              {profile?.fullName || STRINGS.dashboard.guest}
-            </p>
-            <p className="text-[8px] text-on-surface-variant opacity-60 truncate">
-              {profile?.designation || STRINGS.profile.employee}
-            </p>
           </div>
         </Link>
       </header>
@@ -128,28 +129,34 @@ export default function Dashboard() {
         
         {recentEntries.length > 0 ? (
           <div className="space-y-3">
-            {recentEntries.map((entry) => (
-              <div key={entry.id} className="bg-surface-variant/30 border border-outline/10 p-4 rounded-2xl flex items-center justify-between">
-                <div className="flex items-center space-x-3">
-                  <div className="p-2 bg-surface rounded-xl">
-                    <CalendarIcon className="w-4 h-4 text-on-surface-variant opacity-60" />
+            {recentEntries.map((entry) => {
+              const entryEarnings = calculateEntryEarnings(
+                entry,
+                getEffectiveEntryRate(entry, stats.hourlyRate)
+              );
+              return (
+                <div key={entry.id} className="bg-surface-variant/30 border border-outline/10 p-4 rounded-2xl flex items-center justify-between">
+                  <div className="flex items-center space-x-3">
+                    <div className="p-2 bg-surface rounded-xl">
+                      <CalendarIcon className="w-4 h-4 text-on-surface-variant opacity-60" />
+                    </div>
+                    <div>
+                      <p className="text-sm font-bold text-on-surface">
+                        {formatDate(entry.date)}
+                      </p>
+                      <p className="text-[10px] text-on-surface-variant opacity-50">
+                        {formatDuration(entry.hours, STRINGS.addEntry.hoursUnit, STRINGS.addEntry.minutesUnit)}
+                      </p>
+                    </div>
                   </div>
-                  <div>
-                    <p className="text-sm font-bold text-on-surface">
-                      {formatDate(entry.date)}
-                    </p>
-                    <p className="text-[10px] text-on-surface-variant opacity-50">
-                      {formatDuration(entry.hours, STRINGS.addEntry.hoursUnit, STRINGS.addEntry.minutesUnit)}
+                  <div className="text-right">
+                    <p className="text-sm font-bold text-primary">
+                      {settings.overtime.currency} {entryEarnings.toFixed(2)}
                     </p>
                   </div>
                 </div>
-                <div className="text-right">
-                  <p className="text-sm font-bold text-primary">
-                    {settings.overtime.currency} {(entry.hours * (entry.rate || stats.hourlyRate)).toFixed(2)}
-                  </p>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         ) : (
           <div className="bg-surface-variant/20 border border-dashed border-outline/30 p-10 rounded-[32px] flex flex-col items-center justify-center text-on-surface-variant/40 space-y-4 text-center">

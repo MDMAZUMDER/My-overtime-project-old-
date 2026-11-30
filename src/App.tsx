@@ -49,65 +49,72 @@ function BackButtonHandler() {
   return null;
 }
 
+function compareSemver(a: string, b: string): number {
+  const pa = a.replace(/^v/i, '').split('.').map(n => parseInt(n, 10) || 0);
+  const pb = b.replace(/^v/i, '').split('.').map(n => parseInt(n, 10) || 0);
+  const len = Math.max(pa.length, pb.length);
+  for (let i = 0; i < len; i++) {
+    const diff = (pa[i] || 0) - (pb[i] || 0);
+    if (diff !== 0) return diff;
+  }
+  return 0;
+}
+
 export default function App() {
   useEffect(() => {
     if (!Capacitor.isNativePlatform()) return;
 
     // Notify Capgo that the app has successfully loaded
     // This prevents the app from rolling back to the previous version
-    CapacitorUpdater.notifyAppReady();
+    CapacitorUpdater.notifyAppReady().catch((e) => {
+      console.warn("CapacitorUpdater notifyAppReady failed", e);
+    });
 
-    // Check for updates when the app is resumed or opened
-    const handleAppStateChange = async (state: any) => {
-      // ONLY run update logic if on a native platform (Android/iOS)
+    let isChecking = false;
+
+    const checkForUpdates = async () => {
       const platform = Capacitor.getPlatform();
-      if (state.isActive && (platform === 'android' || platform === 'ios')) {
-        try {
-          console.log("Checking for updates from Firebase Hosting...");
-          
-          // 1. Fetch version info from Firebase Hosting
-          // Replace with your actual Firebase Hosting URL if different
-          const HOSTING_URL = "https://my-overtime-app.web.app";
-          const response = await fetch(`${HOSTING_URL}/version.json?t=${Date.now()}`);
-          if (!response.ok) throw new Error("Failed to fetch version info");
-          
-          const remoteData = await response.json();
-          const remoteVersion = remoteData.version;
-          
-          // 2. Get current version from package.json (or use a constant)
-          // In a real app, you might use a plugin to get the native version
-          // but for OTA we compare with the current JS bundle version
-          const currentVersion = APP_VERSION; // Automatically synced from package.json
-          
-          console.log(`Current Version: ${currentVersion}, Remote Version: ${remoteVersion}`);
-          
-          if (remoteVersion !== currentVersion) {
-            console.log("New update found! Downloading...");
-            
-            // 3. Download the bundle from Firebase Hosting
-            const bundle = await CapacitorUpdater.download({
-              url: remoteData.url,
-              version: remoteVersion
-            });
-            
-            console.log("Update downloaded. Applying...");
-            
-            // 4. Set the new bundle
-            await CapacitorUpdater.set(bundle);
-            
-            // 5. Reload the app to apply changes
-            CapacitorUpdater.reload();
-          } else {
-            console.log("App is up to date.");
-          }
-        } catch (e) {
-          console.error("Manual update check failed", e);
+      if (isChecking || (platform !== 'android' && platform !== 'ios')) return;
+      isChecking = true;
+
+      try {
+        const HOSTING_URL = "https://my-overtime-app.web.app";
+        const response = await fetch(`${HOSTING_URL}/version.json?t=${Date.now()}`);
+        if (!response.ok) throw new Error(`Failed to fetch version info (${response.status})`);
+
+        const remoteData = await response.json();
+        const remoteVersion = typeof remoteData?.version === 'string' ? remoteData.version : '';
+        const remoteUrl = typeof remoteData?.url === 'string' ? remoteData.url : '';
+
+        if (!remoteVersion || !remoteUrl) {
+          throw new Error("Invalid version.json payload");
         }
+
+        if (compareSemver(remoteVersion, APP_VERSION) > 0) {
+          const bundle = await CapacitorUpdater.download({
+            url: remoteUrl,
+            version: remoteVersion
+          });
+          await CapacitorUpdater.set(bundle);
+          await CapacitorUpdater.reload();
+        }
+      } catch (e) {
+        console.error("OTA update check failed", e);
+      } finally {
+        isChecking = false;
+      }
+    };
+
+    checkForUpdates();
+
+    const handleAppStateChange = (state: { isActive: boolean }) => {
+      if (state.isActive) {
+        checkForUpdates();
       }
     };
 
     const listener = CapApp.addListener('appStateChange', handleAppStateChange);
-    
+
     return () => {
       listener.then(l => l.remove());
     };

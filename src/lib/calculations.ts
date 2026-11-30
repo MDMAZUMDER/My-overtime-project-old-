@@ -29,36 +29,54 @@ export const formatDuration = (
   return `${hours}${hourUnit}`;
 };
 
+export const roundCurrency = (amount: number): number => {
+  if (!Number.isFinite(amount) || amount <= 0) return 0;
+  return Math.round((amount + Number.EPSILON) * 100) / 100;
+};
+
 export const calculateHourlyRate = (settings: AppSettings): number => {
   if (settings.overtime.useManualHourlyRate) {
-    return settings.overtime.hourlyRate;
+    return Math.max(0, Number(settings.overtime.hourlyRate) || 0);
   }
   
-  const { basicSalary, workingDaysPerMonth, workingHoursPerDay } = settings.overtime;
+  const basicSalary = Math.max(0, Number(settings.overtime.basicSalary) || 0);
+  const workingDaysPerMonth = Math.max(0, Number(settings.overtime.workingDaysPerMonth) || 0);
+  const workingHoursPerDay = Math.max(0, Number(settings.overtime.workingHoursPerDay) || 0);
   if (!basicSalary || !workingDaysPerMonth || !workingHoursPerDay) return 0;
   
   // Basic hourly rate + 50% (1.5x)
   return (basicSalary / (workingDaysPerMonth * workingHoursPerDay)) * 1.5;
 };
 
+export const getEffectiveEntryRate = (entry: OvertimeEntry, fallbackRate: number): number => {
+  if (typeof entry.rate === 'number' && Number.isFinite(entry.rate) && entry.rate > 0) {
+    return entry.rate;
+  }
+  return Math.max(0, fallbackRate || 0);
+};
+
 export const calculateEntryEarnings = (entry: OvertimeEntry, hourlyRate: number): number => {
-  return entry.hours * hourlyRate;
+  const safeHours = Math.max(0, Number(entry.hours) || 0);
+  const safeRate = Math.max(0, Number(hourlyRate) || 0);
+  return roundCurrency(safeHours * safeRate);
 };
 
 export const calculateTotalStats = (entries: OvertimeEntry[], settings: AppSettings) => {
   const currentHourlyRate = calculateHourlyRate(settings);
   
-  let totalHours = 0;
-  let totalEarnings = 0;
+  let totalMinutes = 0;
+  let totalCents = 0;
   
   entries.forEach(entry => {
-    totalHours += entry.hours;
-    totalEarnings += entry.hours * (entry.rate || currentHourlyRate);
+    const safeHours = Math.max(0, Number(entry.hours) || 0);
+    totalMinutes += Math.round(safeHours * 60);
+    const effectiveRate = getEffectiveEntryRate(entry, currentHourlyRate);
+    totalCents += Math.round(calculateEntryEarnings(entry, effectiveRate) * 100);
   });
   
   return {
-    totalHours,
-    totalEarnings,
+    totalHours: Number((totalMinutes / 60).toFixed(4)),
+    totalEarnings: totalCents / 100,
     hourlyRate: currentHourlyRate
   };
 };

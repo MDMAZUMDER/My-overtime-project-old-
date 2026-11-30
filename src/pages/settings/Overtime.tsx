@@ -78,28 +78,102 @@ export default function OvertimeSettings() {
         </div>
 
         <div className="space-y-4">
-          <div className="space-y-2 relative">
-            <label className="text-sm font-medium text-on-surface-variant ml-1">
-              {STRINGS.settings.basicSalary}
-            </label>
-            <input
-              type="number"
-              required
-              onInvalid={(e) => {
-                e.preventDefault();
-                triggerValidation('basicSalary', STRINGS.common.requiredField);
-              }}
-              onInput={(e) => (e.target as HTMLInputElement).setCustomValidity("")}
-              value={settings.overtime.basicSalary || ""}
-              onChange={(e) => updateSettings({ basicSalary: parseFloat(e.target.value) || 0 })}
-              placeholder="0.00"
-              className="w-full bg-surface border border-outline rounded-xl px-4 py-3 focus:outline-none focus:ring-2 focus:ring-primary transition-all"
-            />
-            <ValidationTooltip 
-              isVisible={showValidation.field === 'basicSalary'} 
-              message={showValidation.message} 
-            />
+          {/* Manual Hourly Rate Toggle */}
+          <div className="flex items-center justify-between p-4 bg-surface rounded-2xl border border-outline/10">
+            <div className="pr-4">
+              <p className="text-sm font-bold text-on-surface">{STRINGS.settings.useManualHourlyRate}</p>
+              <p className="text-xs text-on-surface-variant opacity-60">{STRINGS.settings.manualRateTooltip}</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => updateSettings({ useManualHourlyRate: !settings.overtime.useManualHourlyRate })}
+              className={`w-12 h-6 rounded-full transition-colors relative shrink-0 ${
+                settings.overtime.useManualHourlyRate ? "bg-primary" : "bg-outline/30"
+              }`}
+            >
+              <div className={`absolute top-1 w-4 h-4 bg-white rounded-full transition-all ${
+                settings.overtime.useManualHourlyRate ? "right-1" : "left-1"
+              }`} />
+            </button>
           </div>
+
+          {settings.overtime.useManualHourlyRate ? (
+            <div className="space-y-2 relative">
+              <label className="text-sm font-medium text-on-surface-variant ml-1">
+                {STRINGS.settings.manualHourlyRate}
+              </label>
+              <input
+                type="number"
+                min="0"
+                step="0.01"
+                value={settings.overtime.hourlyRate || ""}
+                onChange={(e) => updateSettings({ hourlyRate: Math.max(0, parseFloat(e.target.value) || 0) })}
+                placeholder="0.00"
+                className="w-full bg-surface border border-outline rounded-xl px-4 py-3 focus:outline-none focus:ring-2 focus:ring-primary transition-all"
+              />
+            </div>
+          ) : (
+            <>
+              <div className="space-y-2 relative">
+                <label className="text-sm font-medium text-on-surface-variant ml-1">
+                  {STRINGS.settings.basicSalary}
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  required
+                  onInvalid={(e) => {
+                    e.preventDefault();
+                    triggerValidation('basicSalary', STRINGS.common.requiredField);
+                  }}
+                  onInput={(e) => (e.target as HTMLInputElement).setCustomValidity("")}
+                  value={settings.overtime.basicSalary || ""}
+                  onChange={(e) => updateSettings({ basicSalary: Math.max(0, parseFloat(e.target.value) || 0) })}
+                  placeholder="0.00"
+                  className="w-full bg-surface border border-outline rounded-xl px-4 py-3 focus:outline-none focus:ring-2 focus:ring-primary transition-all"
+                />
+                <ValidationTooltip 
+                  isVisible={showValidation.field === 'basicSalary'} 
+                  message={showValidation.message} 
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-2">
+                  <label className="text-xs font-medium text-on-surface-variant ml-1">
+                    {STRINGS.settings.workingDays}
+                  </label>
+                  <input
+                    type="number"
+                    min="1"
+                    max="31"
+                    step="1"
+                    value={settings.overtime.workingDaysPerMonth || ""}
+                    onChange={(e) => updateSettings({ workingDaysPerMonth: Math.min(31, Math.max(1, parseInt(e.target.value, 10) || 1)) })}
+                    className="w-full bg-surface border border-outline rounded-xl px-4 py-3 focus:outline-none focus:ring-2 focus:ring-primary transition-all"
+                  />
+                </div>
+                <div className="space-y-2">
+                  <label className="text-xs font-medium text-on-surface-variant ml-1">
+                    {STRINGS.settings.hoursPerDay}
+                  </label>
+                  <input
+                    type="number"
+                    min="1"
+                    max="24"
+                    step="1"
+                    value={settings.overtime.workingHoursPerDay || ""}
+                    onChange={(e) => updateSettings({ workingHoursPerDay: Math.min(24, Math.max(1, parseInt(e.target.value, 10) || 1)) })}
+                    className="w-full bg-surface border border-outline rounded-xl px-4 py-3 focus:outline-none focus:ring-2 focus:ring-primary transition-all"
+                  />
+                </div>
+              </div>
+              <p className="text-[11px] text-on-surface-variant opacity-60 px-1">
+                {STRINGS.settings.calculatedRateNote} (× 1.5)
+              </p>
+            </>
+          )}
         </div>
 
         <div className="h-px bg-outline/10" />

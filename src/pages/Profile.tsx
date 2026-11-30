@@ -1,5 +1,5 @@
 import { useState, useEffect, ChangeEvent, useRef, ReactNode } from "react";
-import { Camera, Save, User, IdCard, Building2, QrCode, X, CheckCircle2, Image as ImageIcon, AlertCircle, Share2, Download, ArrowLeft, Copy, Calendar } from "lucide-react";
+import { Camera, Save, User, IdCard, Building2, QrCode, X, CheckCircle2, Image as ImageIcon, AlertCircle, Share2, Download, ArrowLeft, Copy, Calendar, Cloud, CloudOff, RefreshCw, LogIn, LogOut } from "lucide-react";
 import { Capacitor } from '@capacitor/core';
 import { Filesystem, Directory } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
@@ -17,7 +17,7 @@ import { ValidationTooltip } from "../components/ui/ValidationTooltip";
 export default function Profile() {
   const STRINGS = useStrings();
   const navigate = useNavigate();
-  const { user, profile: firebaseProfile, signOut } = useFirebase();
+  const { user, profile: firebaseProfile, syncState, signIn, signOut, syncNow } = useFirebase();
   const [profile, setProfile] = useState<UserProfile>({
     fullName: "",
     companyName: "",
@@ -38,6 +38,7 @@ export default function Profile() {
   const [showValidation, setShowValidation] = useState<{ field: string | null, message: string | null }>({ field: null, message: null });
   const [scannedCompany, setScannedCompany] = useState<{ id: string, name: string } | null>(null);
   const [pendingRequest, setPendingRequest] = useState<any>(null);
+  const [unauthorizedDomain, setUnauthorizedDomain] = useState<string | null>(null);
   const validationTimer = useRef<NodeJS.Timeout | null>(null);
 
   const triggerValidation = (field: string, message: string) => {
@@ -358,10 +359,11 @@ export default function Profile() {
       employeeId: profile.employeeId || user?.uid || ""
     };
 
-    StorageService.saveProfile(finalProfile, user?.uid);
+    await StorageService.saveProfile(finalProfile, user?.uid);
     setProfile(finalProfile);
     setLastSavedProfile(JSON.parse(JSON.stringify(finalProfile)));
     setIsEditing(false);
+    setToast({ message: STRINGS.profile.saveProfile || "Profile Saved", type: 'success' });
   };
 
   const handlePhotoUpload = (e: ChangeEvent<HTMLInputElement>) => {
@@ -907,6 +909,128 @@ export default function Profile() {
             </div>
           </div>
         )}
+
+        {/* Cloud Sync & Account Card */}
+        <div className="bg-surface-variant/20 rounded-[32px] border border-outline/10 p-5 space-y-4">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center space-x-3">
+              <div className="p-2.5 bg-surface rounded-2xl shadow-sm border border-outline/10">
+                {syncState.status === 'offline' ? (
+                  <CloudOff className="w-5 h-5 text-amber-500" />
+                ) : syncState.status === 'syncing' ? (
+                  <RefreshCw className="w-5 h-5 text-primary animate-spin" />
+                ) : syncState.status === 'error' ? (
+                  <AlertCircle className="w-5 h-5 text-red-500" />
+                ) : (
+                  <Cloud className="w-5 h-5 text-primary" />
+                )}
+              </div>
+              <div>
+                <p className="text-[10px] font-black text-on-surface-variant/40 uppercase tracking-widest">
+                  Cloud Sync
+                </p>
+                <p className="text-sm font-bold text-on-surface">
+                  {user && !user.isAnonymous
+                    ? user.email || user.displayName || "Google Account"
+                    : "Local / Anonymous Sync"}
+                </p>
+                <p className="text-[11px] text-on-surface-variant/60">
+                  {syncState.status === 'offline'
+                    ? `Offline${syncState.pendingCount > 0 ? ` • ${syncState.pendingCount} pending` : ''}`
+                    : syncState.status === 'syncing'
+                    ? 'Syncing with cloud...'
+                    : syncState.status === 'error'
+                    ? `Sync failed${syncState.pendingCount > 0 ? ` • ${syncState.pendingCount} pending` : ''}`
+                    : syncState.pendingCount > 0
+                    ? `${syncState.pendingCount} change(s) pending`
+                    : syncState.lastSyncedAt
+                    ? `Synced • ${new Date(syncState.lastSyncedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+                    : 'Ready to sync'}
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex gap-3">
+            <button
+              type="button"
+              onClick={async () => {
+                await syncNow();
+                const latest = StorageService.getSyncState();
+                if (latest.status === 'synced') {
+                  setToast({ message: 'Cloud sync completed', type: 'success' });
+                } else if (latest.status === 'offline') {
+                  setToast({ message: 'Offline: data safely saved locally', type: 'error' });
+                }
+              }}
+              disabled={syncState.status === 'syncing' || syncState.status === 'offline' || !user}
+              className="flex-1 py-3 px-4 bg-surface border border-outline/10 rounded-2xl text-xs font-bold text-on-surface flex items-center justify-center space-x-2 disabled:opacity-50 active:scale-95 transition-all"
+            >
+              <RefreshCw className={cn("w-4 h-4", syncState.status === 'syncing' && "animate-spin")} />
+              <span>Sync Now</span>
+            </button>
+
+            {user && !user.isAnonymous ? (
+              <button
+                type="button"
+                onClick={async () => {
+                  await signOut();
+                  setToast({ message: 'Signed out', type: 'success' });
+                }}
+                className="flex-1 py-3 px-4 bg-red-500/10 border border-red-500/20 rounded-2xl text-xs font-bold text-red-500 flex items-center justify-center space-x-2 active:scale-95 transition-all"
+              >
+                <LogOut className="w-4 h-4" />
+                <span>Sign Out</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={async () => {
+                  const res = await signIn();
+                  if (res.ok) {
+                    setUnauthorizedDomain(null);
+                    setToast({ message: 'Signed in with Google', type: 'success' });
+                  } else if (res.errorCode === 'auth/unauthorized-domain') {
+                    setUnauthorizedDomain(res.domain || window.location.hostname);
+                    setToast({ message: 'Preview domain needs Firebase Auth authorization', type: 'error' });
+                  } else if (res.errorCode !== 'auth/popup-closed-by-user' && res.errorCode !== 'auth/cancelled-popup-request') {
+                    setToast({ message: res.message || 'Google sign-in could not be completed', type: 'error' });
+                  }
+                }}
+                className="flex-1 py-3 px-4 bg-primary text-on-primary rounded-2xl text-xs font-bold flex items-center justify-center space-x-2 active:scale-95 transition-all shadow-sm"
+              >
+                <LogIn className="w-4 h-4" />
+                <span>Sign In</span>
+              </button>
+            )}
+          </div>
+
+          {unauthorizedDomain && (
+            <div className="bg-amber-500/10 border border-amber-500/20 rounded-2xl p-3 space-y-2 text-[11px] text-amber-700 dark:text-amber-300">
+              <p className="font-bold">
+                Add this domain in Firebase Console → Authentication → Settings → Authorized domains:
+              </p>
+              <div className="flex items-center justify-between gap-2 bg-surface px-3 py-2 rounded-xl border border-amber-500/20">
+                <code className="text-[10px] font-mono break-all text-on-surface">{unauthorizedDomain}</code>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(unauthorizedDomain);
+                      setToast({ message: 'Domain copied', type: 'success' });
+                    } catch {
+                      setToast({ message: 'Copy failed', type: 'error' });
+                    }
+                  }}
+                  className="shrink-0 p-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-600 dark:text-amber-300"
+                  title="Copy domain"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
       </div>
 
       {showQrView && (

@@ -5,11 +5,10 @@ import { StorageService } from "../services/storage";
 import { OvertimeEntry, HistoryEntry } from "../types/app";
 import { Calendar, Clock, FileText, Trash2, Edit2, AlertCircle, TrendingUp, Download, Share2, Loader2, ArrowLeft, History, CheckCircle2 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
-import { calculateTotalStats, calculateHourlyRate, formatDuration } from "../lib/calculations";
+import { calculateTotalStats, calculateHourlyRate, calculateEntryEarnings, getEffectiveEntryRate, formatDuration } from "../lib/calculations";
 import { PDFService } from "../services/pdf";
 import { Tooltip } from "../components/ui/Tooltip";
 import { useFirebase } from "../components/FirebaseProvider";
-import { db, doc, setDoc, deleteDoc, handleFirestoreError, OperationType, collection, getDocs, query, where } from "../firebase";
 
 export default function Reports() {
   const STRINGS = useStrings();
@@ -81,21 +80,24 @@ export default function Reports() {
   }, [entries, settings]);
 
   const groupedByMonth = useMemo(() => {
-    const groups: { [key: string]: OvertimeEntry[] } = {};
+    const groups: { [key: string]: { sortKey: string; label: string; entries: OvertimeEntry[] } } = {};
     
     entries.forEach(entry => {
       const date = new Date(entry.date);
-      const monthYear = date.toLocaleString('default', { month: 'long', year: 'numeric' });
-      if (!groups[monthYear]) groups[monthYear] = [];
-      groups[monthYear].push(entry);
+      const year = date.getFullYear();
+      const monthIndex = date.getMonth();
+      const sortKey = `${year}-${String(monthIndex + 1).padStart(2, '0')}`;
+      const label = date.toLocaleString('default', { month: 'long', year: 'numeric' });
+      if (!groups[sortKey]) groups[sortKey] = { sortKey, label, entries: [] };
+      groups[sortKey].entries.push(entry);
     });
 
-    // Sort months by date descending
-    return Object.keys(groups)
-      .sort((a, b) => new Date(b).getTime() - new Date(a).getTime())
-      .map(month => ({
-        month,
-        entries: groups[month].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
+    // Sort months by YYYY-MM descending (works reliably across all locales)
+    return Object.values(groups)
+      .sort((a, b) => b.sortKey.localeCompare(a.sortKey))
+      .map(group => ({
+        month: group.label,
+        entries: group.entries.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
       }));
   }, [entries]);
 
@@ -113,41 +115,14 @@ export default function Reports() {
   };
 
   const handleCloseCalculation = async () => {
-    const historyEntry = StorageService.closeCalculation(overallStats.totalHours, overallStats.totalEarnings, user?.uid);
-    
-    if (historyEntry && user) {
-      try {
-        // 1. Save history to Firebase
-        await setDoc(doc(db, 'history', historyEntry.id), {
-          ...historyEntry,
-          userId: user.uid,
-          userEmail: user.email,
-          userName: profile?.fullName,
-        });
-
-        // 2. Delete current entries from Firebase (since they are now in history)
-        // We do this one by one or we could mark them as closed. 
-        // For simplicity, let's delete them from the main collection.
-        // The StorageService.closeCalculation already cleared local, but we need to clear Firestore entries collection
-        // In a real app, we'd move them to a history subcollection.
-        // For now, let's just clear the entries collection for this user.
-        const entriesRef = collection(db, `users/${user.uid}/entries`);
-        const snapshot = await getDocs(entriesRef);
-        const deletePromises = snapshot.docs.map(d => deleteDoc(d.ref));
-        await Promise.all(deletePromises);
-
-        // 3. If connected to a company, also delete from company entries
-        if (profile?.companyId) {
-          const companyEntriesRef = collection(db, `companies/${profile.companyId}/entries`);
-          const q = query(companyEntriesRef, where('userId', '==', user.uid));
-          const companySnapshot = await getDocs(q);
-          const companyDeletePromises = companySnapshot.docs.map(d => deleteDoc(d.ref));
-          await Promise.all(companyDeletePromises);
-        }
-      } catch (error) {
-        handleFirestoreError(error, OperationType.WRITE, 'history');
-      }
-    }
+    StorageService.closeCalculation(
+      overallStats.totalHours,
+      overallStats.totalEarnings,
+      user?.uid,
+      user?.email,
+      profile?.fullName,
+      profile?.companyId
+    );
 
     setShowCloseConfirm(false);
     setActiveTab("history");
@@ -333,7 +308,14 @@ export default function Reports() {
                           </span>
                         </div>
                         <span className="text-secondary opacity-80">
-                          {settings.overtime.currency} {(subEntry.hours * (subEntry.rate || (item.totalEarnings / item.totalHours))).toFixed(2)}
+                          {settings.overtime.currency} {calculateEntryEarnings(
+                            subEntry,
+                            subEntry.rate && subEntry.rate > 0
+                              ? subEntry.rate
+                              : item.totalHours > 0
+                                ? item.totalEarnings / item.totalHours
+                                : 0
+                          ).toFixed(2)}
                         </span>
                       </div>
                     ))}
@@ -506,7 +488,7 @@ function EntryCard({ entry, STRINGS, settings, onEdit, onDelete, formatDate, hou
               <span>{formatDuration(entry.hours, STRINGS.addEntry.hoursUnit, STRINGS.addEntry.minutesUnit)}</span>
               <span className="mx-2 opacity-30">|</span>
               <TrendingUp className="w-3 h-3 mr-1 text-primary" />
-              <span className="text-primary font-medium">{settings.overtime.currency} {(entry.hours * (entry.rate || hourlyRate)).toFixed(2)}</span>
+              <span className="text-primary font-medium">{settings.overtime.currency} {calculateEntryEarnings(entry, getEffectiveEntryRate(entry, hourlyRate)).toFixed(2)}</span>
               {entry.status && (
                 <>
                   <span className="mx-2 opacity-30">|</span>

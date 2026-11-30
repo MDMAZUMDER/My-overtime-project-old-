@@ -2,95 +2,210 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // ===============================================================
-    // Assumed Data Model
-    // ===============================================================
-    //
-    // Collection: users
-    // Document ID: {userId}
-    // Fields:
-    //   - uid: string (required) - The unique identifier for the user
-    //   - email: string (required) - The user's email address
-    //   - displayName: string (optional) - The user's display name
-    //   - photoURL: string (optional) - The user's photo URL
-    //   - createdAt: timestamp (optional) - When the user was created
-    //
-    // Collection: entries
-    // Document ID: {entryId}
-    // Fields:
-    //   - id: string (required) - The unique identifier for the entry
-    //   - userId: string (required) - The ID of the user who created the entry
-    //   - userEmail: string (optional) - The email of the user who created the entry
-    //   - userName: string (optional) - The name of the user who created the entry
-    //   - date: string (required) - The date of the overtime
-    //   - startTime: string (optional) - The start time of the overtime
-    //   - endTime: string (optional) - The end time of the overtime
-    //   - duration: number (required) - The duration of the overtime in hours
-    //   - description: string (optional) - A description of the work performed
-    //   - status: string (required, enum: ['pending', 'approved', 'rejected']) - The status of the entry
-    //   - createdAt: timestamp (optional) - When the entry was created
-    //
-    // ===============================================================
+    // Global safety net: deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
 
     // ===============================================================
     // Helper Functions
     // ===============================================================
-    function isAuthenticated() {
+    function isSignedIn() {
       return request.auth != null;
     }
 
     function isOwner(userId) {
-      return isAuthenticated() && request.auth.uid == userId;
+      return isSignedIn() && request.auth.uid == userId;
     }
 
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // Server-controlled admin authorization: managed only via Firebase Console / Admin SDK
     function isAdmin() {
-      return isAuthenticated() && 
-        (get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin' || 
-         (request.auth.token.email == "litoncomar95@gmail.com" && request.auth.token.email_verified == true));
+      return isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
     }
 
     function isValidUser(data) {
-      return data.fullName is string;
+      return data.keys().hasAll(['fullName']) &&
+             data.keys().hasOnly([
+               'fullName', 'email', 'companyName', 'employeeId',
+               'department', 'designation', 'joinDate', 'profilePhoto',
+               'companyId', 'role'
+             ]) &&
+             data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 100 &&
+             (!('email' in data) || (data.email is string && data.email.size() <= 200)) &&
+             (!('companyName' in data) || (data.companyName is string && data.companyName.size() <= 120)) &&
+             (!('employeeId' in data) || (data.employeeId is string && data.employeeId.size() <= 40)) &&
+             (!('department' in data) || (data.department is string && data.department.size() <= 80)) &&
+             (!('designation' in data) || (data.designation is string && data.designation.size() <= 80)) &&
+             (!('joinDate' in data) || (data.joinDate is string && data.joinDate.size() <= 30)) &&
+             (!('profilePhoto' in data) || (data.profilePhoto is string && data.profilePhoto.size() <= 700000)) &&
+             (!('companyId' in data) || (data.companyId is string && data.companyId.size() <= 128)) &&
+             (!('role' in data) || (data.role in ['admin', 'user']));
     }
 
-    function isValidEntry(data) {
-      return data.id is string &&
-             data.date is string &&
-             data.duration is number &&
+    function unchangedUserPrivilegedFields() {
+      let roleOk = (!('role' in incoming()) && !('role' in existing())) ||
+                   (('role' in existing()) && ('role' in incoming()) && incoming().role == existing().role) ||
+                   (!('role' in existing()) && ('role' in incoming()) && incoming().role == 'user');
+      let companyOk = (!('companyId' in incoming()) && !('companyId' in existing())) ||
+                      (('companyId' in existing()) && ('companyId' in incoming()) && incoming().companyId == existing().companyId) ||
+                      (!('companyId' in existing()) && ('companyId' in incoming()) && incoming().companyId == '');
+      return roleOk && companyOk;
+    }
+
+    function isValidUserEntry(data, userId) {
+      return data.keys().hasAll(['id', 'userId', 'date', 'hours']) &&
+             data.keys().hasOnly(['id', 'userId', 'date', 'hours', 'rate', 'note', 'status', 'updatedAt']) &&
+             isValidId(data.id) &&
+             data.userId == userId &&
+             data.date is string && data.date.size() == 10 && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$') &&
+             data.hours is number && data.hours > 0 && data.hours <= 24 &&
+             (!('rate' in data) || (data.rate is number && data.rate >= 0 && data.rate <= 100000)) &&
+             (!('note' in data) || (data.note is string && data.note.size() <= 500)) &&
+             (!('status' in data) || (data.status in ['pending', 'approved', 'rejected'])) &&
+             (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 40));
+    }
+
+    function isValidLegacyEntry(data) {
+      return data.keys().hasAll(['id', 'userId', 'date', 'duration', 'status']) &&
+             isValidId(data.id) &&
+             isValidId(data.userId) &&
+             data.date is string && data.date.size() <= 30 &&
+             data.duration is number && data.duration > 0 && data.duration <= 24 &&
              data.status in ['pending', 'approved', 'rejected'];
     }
 
-    // ===============================================================
-    // Rules
-    // ===============================================================
-
-    match /users/{userId} {
-      allow read: if isOwner(userId) || isAdmin();
-      allow write: if isOwner(userId) || isAdmin();
+    function isValidHistory(data) {
+      return data.keys().hasAll(['id', 'userId', 'startDate', 'endDate', 'totalHours', 'totalEarnings', 'entries', 'closedAt']) &&
+             data.keys().hasOnly(['id', 'userId', 'startDate', 'endDate', 'totalHours', 'totalEarnings', 'entries', 'closedAt', 'userEmail', 'userName']) &&
+             isValidId(data.id) &&
+             isValidId(data.userId) &&
+             data.startDate is string && data.startDate.size() <= 30 &&
+             data.endDate is string && data.endDate.size() <= 30 &&
+             data.totalHours is number && data.totalHours >= 0 &&
+             data.totalEarnings is number && data.totalEarnings >= 0 &&
+             data.entries is list && data.entries.size() <= 500 &&
+             data.closedAt is string && data.closedAt.size() <= 40 &&
+             (!('userEmail' in data) || data.userEmail == null || (data.userEmail is string && data.userEmail.size() <= 200)) &&
+             (!('userName' in data) || data.userName == null || (data.userName is string && data.userName.size() <= 100));
     }
 
+    function isValidCompany(data) {
+      return data.keys().hasAll(['name']) &&
+             data.keys().hasOnly(['name']) &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 120;
+    }
+
+    function isValidConnectionRequest(data) {
+      return data.keys().hasAll(['userId', 'companyId', 'status', 'createdAt']) &&
+             data.keys().hasOnly(['userId', 'companyId', 'userName', 'companyName', 'status', 'createdAt']) &&
+             isValidId(data.userId) &&
+             isValidId(data.companyId) &&
+             data.status in ['pending', 'approved', 'rejected'] &&
+             data.createdAt is string && data.createdAt.size() <= 40 &&
+             (!('userName' in data) || (data.userName is string && data.userName.size() <= 100)) &&
+             (!('companyName' in data) || (data.companyName is string && data.companyName.size() <= 120));
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // Admin registry is strictly server-managed (no client reads or writes)
+    match /admins/{adminId} {
+      allow read, write: if false;
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if false;
+      allow create: if isValidId(userId) &&
+                       isOwner(userId) &&
+                       isValidUser(incoming()) &&
+                       (!('role' in incoming()) || incoming().role == 'user') &&
+                       (!('companyId' in incoming()) || incoming().companyId == '');
+      allow update: if isValidId(userId) &&
+                       isValidUser(incoming()) &&
+                       (isAdmin() || (isOwner(userId) && unchangedUserPrivilegedFields()));
+      allow delete: if isValidId(userId) && isAdmin();
+
+      match /entries/{entryId} {
+        allow get: if isValidId(userId) && isValidId(entryId) && (isOwner(userId) || isAdmin());
+        allow list: if isValidId(userId) && (isOwner(userId) || isAdmin());
+        allow create: if isValidId(userId) &&
+                         isValidId(entryId) &&
+                         isOwner(userId) &&
+                         isValidUserEntry(incoming(), userId) &&
+                         incoming().id == entryId &&
+                         (!('status' in incoming()) || incoming().status == 'pending');
+        allow update: if isValidId(userId) &&
+                         isValidId(entryId) &&
+                         isValidUserEntry(incoming(), userId) &&
+                         incoming().id == existing().id &&
+                         (isAdmin() || (
+                           isOwner(userId) &&
+                           (!('status' in incoming()) || incoming().status == 'pending' || (('status' in existing()) && incoming().status == existing().status))
+                         ));
+        allow delete: if isValidId(userId) && isValidId(entryId) && (isOwner(userId) || isAdmin());
+      }
+    }
+
+    // Legacy top-level entries collection
     match /entries/{entryId} {
-      allow read: if isAuthenticated() && (isOwner(resource.data.userId) || isAdmin());
-      allow create: if isAuthenticated() && (isOwner(request.resource.data.userId) || isAdmin()) && isValidEntry(request.resource.data);
-      allow update: if isAuthenticated() && (isOwner(resource.data.userId) || isAdmin()) && isValidEntry(request.resource.data);
-      allow delete: if isAuthenticated() && (isOwner(resource.data.userId) || isAdmin());
+      allow get: if isValidId(entryId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow create: if isValidId(entryId) && isSignedIn() && incoming().userId == request.auth.uid && isValidLegacyEntry(incoming());
+      allow update: if isValidId(entryId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin()) && incoming().userId == existing().userId && isValidLegacyEntry(incoming());
+      allow delete: if isValidId(entryId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
     }
 
     match /companies/{companyId} {
-      allow read: if isAuthenticated();
-      allow write: if isAdmin();
+      allow get: if isValidId(companyId) && isSignedIn();
+      allow list: if false;
+      allow create, update: if isValidId(companyId) && isAdmin() && isValidCompany(incoming());
+      allow delete: if isValidId(companyId) && isAdmin();
+
+      match /entries/{entryId} {
+        allow get: if isValidId(companyId) && isValidId(entryId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+        allow list: if isValidId(companyId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+        allow create, update: if isValidId(companyId) && isValidId(entryId) && isAdmin();
+        allow delete: if isValidId(companyId) && isValidId(entryId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      }
     }
 
     match /connection_requests/{requestId} {
-      allow read: if isAuthenticated() && (isOwner(resource.data.userId) || isAdmin());
-      allow create: if isAuthenticated() && isOwner(request.resource.data.userId);
-      allow update, delete: if isAdmin();
+      allow get: if isValidId(requestId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow create: if isValidId(requestId) &&
+                       isSignedIn() &&
+                       isValidConnectionRequest(incoming()) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().status == 'pending' &&
+                       exists(/databases/$(database)/documents/companies/$(incoming().companyId));
+      allow update, delete: if isValidId(requestId) && isAdmin();
     }
 
     match /history/{historyId} {
-      allow read: if isAuthenticated() && (isOwner(resource.data.userId) || isAdmin());
-      allow create: if isAuthenticated() && (isOwner(request.resource.data.userId) || isAdmin());
-      allow delete: if isAdmin();
+      allow get: if isValidId(historyId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow create: if isValidId(historyId) &&
+                       isSignedIn() &&
+                       isValidHistory(incoming()) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().id == historyId;
+      allow update: if false;
+      allow delete: if isValidId(historyId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
     }
   }
 }

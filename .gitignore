@@ -15,6 +15,9 @@ coverage/
 *.aab
 *.dex
 *.class
+*.jks
+*.keystore
+app/google-services.json
 bin/
 gen/
 out/

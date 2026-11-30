@@ -5,9 +5,8 @@ import { OvertimeEntry } from "../types/app";
 import { useNavigate, useParams, useLocation } from "react-router-dom";
 import { ArrowLeft, Save, TrendingUp, BarChart3, Calendar as CalendarIcon, ChevronRight, Clock } from "lucide-react";
 import { format, parseISO } from "date-fns";
-import { calculateHourlyRate, getBarChartData, hoursAndMinutesToDecimal, decimalToHoursAndMinutes, formatDuration } from "../lib/calculations";
+import { calculateHourlyRate, getBarChartData, hoursAndMinutesToDecimal, decimalToHoursAndMinutes, formatDuration, roundCurrency, getEffectiveEntryRate } from "../lib/calculations";
 import { useFirebase } from "../components/FirebaseProvider";
-import { db, doc, setDoc, serverTimestamp, handleFirestoreError, OperationType } from "../firebase";
 import { ValidationTooltip } from "../components/ui/ValidationTooltip";
 import Calendar from "../components/Calendar";
 import { motion, AnimatePresence } from "motion/react";
@@ -81,13 +80,16 @@ export default function AddEntry() {
     }
 
     const entryId = id || crypto.randomUUID();
+    const effectiveRate = id
+      ? getEffectiveEntryRate(entry as OvertimeEntry, hourlyRate)
+      : hourlyRate;
     const newEntry: OvertimeEntry = {
       id: entryId,
       date: entry.date,
       hours: totalDecimalHours,
-      rate: entry.rate || hourlyRate, // Save current rate
+      rate: effectiveRate,
       note: entry.note || "",
-      status: 'pending'
+      status: entry.status || 'pending'
     };
 
     await StorageService.saveEntry(newEntry, user?.uid);
@@ -164,7 +166,7 @@ export default function AddEntry() {
                 {formatDuration(totalDecimalHours, STRINGS.addEntry.hoursUnit, STRINGS.addEntry.minutesUnit)}
                 {hourlyRate > 0 && (
                   <span className="opacity-80">
-                    • {settings.overtime.currency} {(totalDecimalHours * hourlyRate).toFixed(2)}
+                    • {settings.overtime.currency} {roundCurrency(totalDecimalHours * (id && entry.rate && entry.rate > 0 ? entry.rate : hourlyRate)).toFixed(2)}
                   </span>
                 )}
               </span>

@@ -48,13 +48,10 @@ export default function Logo({ className = "", iconSize = 24, showText = true, t
       </div>
 
       {showText && (
-        <div className="flex flex-col -space-y-1">
+        <div className="flex flex-col">
           <h1 className={`${textSize} font-black tracking-tighter text-on-surface flex items-center`}>
             OverTime
           </h1>
-          <p className="text-[10px] font-bold tracking-[0.2em] text-on-surface-variant opacity-40 uppercase">
-            Master Your Time
-          </p>
         </div>
       )}
     </div>
