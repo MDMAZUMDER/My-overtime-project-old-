@@ -1,0 +1,10 @@
+ext {
+    compileSdkVersion = 36
+    minSdkVersion = 24
+    targetSdkVersion = 36
+    
+    // Dependencies versions
+    appCompatVersion = '1.7.0'
+    materialVersion = '1.12.0'
+    constraintLayoutVersion = '2.1.4'
+}

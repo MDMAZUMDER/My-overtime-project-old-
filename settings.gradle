@@ -1,0 +1,4 @@
+rootProject.name = "overtime"
+include ':app'
+
+apply from: 'capacitor.settings.gradle'
