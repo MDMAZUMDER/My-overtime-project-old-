@@ -74,6 +74,32 @@
         "createdAt": { "type": "string", "maxLength": 40, "description": "ISO creation timestamp" }
       },
       "required": ["userId", "companyId", "status", "createdAt"]
+    },
+    "WorkProofPhoto": {
+      "title": "WorkProofPhoto",
+      "description": "Metadata for a work proof photograph captured in-app with permanent watermark, GPS coordinates, and Saudi Arabia timestamp",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$", "description": "Unique identifier for the work proof photo" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$", "description": "Owner Firebase Auth UID" },
+        "capturedAtIso": { "type": "string", "maxLength": 40, "description": "Exact UTC ISO capture timestamp" },
+        "saudiDateTime": { "type": "string", "maxLength": 64, "description": "Formatted capture date and time in Asia/Riyadh timezone" },
+        "locationAvailable": { "type": "boolean", "description": "Whether valid GPS coordinates were obtained at capture time" },
+        "latitude": { "type": "number", "description": "Latitude coordinate if locationAvailable is true" },
+        "longitude": { "type": "number", "description": "Longitude coordinate if locationAvailable is true" },
+        "accuracyMeters": { "type": "number", "description": "GPS horizontal accuracy in meters if available" },
+        "mapsUrl": { "type": "string", "maxLength": 256, "description": "Google Maps URL for captured coordinates" },
+        "imageWidth": { "type": "number", "description": "Natural pixel width of captured photograph" },
+        "imageHeight": { "type": "number", "description": "Natural pixel height of captured photograph" },
+        "contentHash": { "type": "string", "maxLength": 128, "description": "SHA-256 hash of final watermarked image for duplicate prevention" },
+        "originalStoragePath": { "type": "string", "maxLength": 300, "description": "Firebase Storage path for original unwatermarked photo" },
+        "watermarkedStoragePath": { "type": "string", "maxLength": 300, "description": "Firebase Storage path for watermarked photo" },
+        "originalDownloadUrl": { "type": "string", "maxLength": 1500, "description": "Firebase Storage download URL for original photo" },
+        "watermarkedDownloadUrl": { "type": "string", "maxLength": 1500, "description": "Firebase Storage download URL for watermarked photo" },
+        "note": { "type": "string", "maxLength": 300, "description": "Optional work proof note" },
+        "createdAt": { "type": "string", "maxLength": 40, "description": "ISO timestamp when synced/created" }
+      },
+      "required": ["id", "userId", "capturedAtIso", "saudiDateTime", "locationAvailable", "imageWidth", "imageHeight", "contentHash", "originalStoragePath", "watermarkedStoragePath", "originalDownloadUrl", "watermarkedDownloadUrl", "createdAt"]
     }
   },
   "firestore": {
@@ -84,6 +110,10 @@
     "/users/{userId}/entries/{entryId}": {
       "schema": "OvertimeEntry",
       "description": "User personal overtime entries"
+    },
+    "/users/{userId}/work_proofs/{proofId}": {
+      "schema": "WorkProofPhoto",
+      "description": "Captured work proof photograph metadata and Storage URLs"
     },
     "/history/{historyId}": {
       "schema": "HistoryEntry",

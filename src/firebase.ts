@@ -1,6 +1,7 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged, User, signInAnonymously } from 'firebase/auth';
 import { getFirestore, collection, doc, setDoc, getDoc, getDocs, query, where, onSnapshot, addDoc, updateDoc, deleteDoc, Timestamp, getDocFromServer, orderBy, serverTimestamp } from 'firebase/firestore';
+import { getStorage, ref, uploadBytes, getDownloadURL, deleteObject } from 'firebase/storage';
 import firebaseConfig from '../firebase-applet-config.json';
 
 // Initialize Firebase SDK
@@ -8,6 +9,7 @@ const app = initializeApp(firebaseConfig);
 // Ensure we use the correct database ID from config, fallback to (default) if missing
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId || '(default)');
 export const auth = getAuth(app);
+export const storage = getStorage(app);
 export const googleProvider = new GoogleAuthProvider();
 
 // Error handling helper
@@ -83,6 +85,10 @@ export {
   Timestamp,
   orderBy,
   serverTimestamp,
+  ref,
+  uploadBytes,
+  getDownloadURL,
+  deleteObject,
   onAuthStateChanged,
   signInWithPopup,
   GoogleAuthProvider,

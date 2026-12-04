@@ -1,5 +1,5 @@
 {
   "name": "Overtime Master",
   "description": "Professional overtime tracking app with PDF reports, multi-language support, and high-impact analytics for modern employees.",
-  "requestFramePermissions": ["notifications", "camera"]
+  "requestFramePermissions": ["notifications", "camera", "geolocation"]
 }

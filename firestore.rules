@@ -159,6 +159,24 @@ service cloud.firestore {
                          ));
         allow delete: if isValidId(userId) && isValidId(entryId) && (isOwner(userId) || isAdmin());
       }
+
+      match /work_proofs/{proofId} {
+        allow get: if isValidId(userId) && isValidId(proofId) && (isOwner(userId) || isAdmin());
+        allow list: if isValidId(userId) && (isOwner(userId) || isAdmin());
+        allow create: if isValidId(userId) &&
+                         isValidId(proofId) &&
+                         isOwner(userId) &&
+                         isValidWorkProof(incoming(), userId) &&
+                         incoming().id == proofId;
+        allow update: if isValidId(userId) &&
+                         isValidId(proofId) &&
+                         (isOwner(userId) || isAdmin()) &&
+                         isValidWorkProof(incoming(), userId) &&
+                         incoming().id == existing().id &&
+                         incoming().userId == existing().userId &&
+                         incoming().contentHash == existing().contentHash;
+        allow delete: if isValidId(userId) && isValidId(proofId) && (isOwner(userId) || isAdmin());
+      }
     }
 
     // Legacy top-level entries collection

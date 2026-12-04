@@ -46,6 +46,34 @@ export interface HistoryEntry {
   closedAt: string;
 }
 
+export interface WorkProofRecord {
+  id: string;
+  userId?: string;
+  capturedAtIso: string;
+  saudiDateTime: string;
+  locationAvailable: boolean;
+  latitude: number | null;
+  longitude: number | null;
+  accuracyMeters: number | null;
+  mapsUrl: string | null;
+  imageWidth: number;
+  imageHeight: number;
+  contentHash: string;
+  originalFileName: string;
+  watermarkedFileName: string;
+  originalFileUri?: string;
+  watermarkedFileUri?: string;
+  originalStoragePath?: string;
+  watermarkedStoragePath?: string;
+  originalDownloadUrl?: string;
+  watermarkedDownloadUrl?: string;
+  note?: string;
+  syncStatus: 'pending' | 'syncing' | 'synced' | 'error' | 'offline';
+  syncError?: string;
+  syncedAt?: string;
+  createdAt: string;
+}
+
 export type Language = 'bn' | 'en' | 'ar' | 'ur';
 export type Currency = 'SAR';
 export type DateFormat = 'DD/MM/YYYY' | 'MM/DD/YYYY';

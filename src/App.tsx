@@ -11,6 +11,7 @@ import AddEntry from "./pages/AddEntry";
 import Reports from "./pages/Reports";
 import Settings from "./pages/Settings";
 import Profile from "./pages/Profile";
+import WorkProofCamera from "./pages/WorkProofCamera";
 import { FirebaseProvider } from "./components/FirebaseProvider";
 import { Capacitor } from '@capacitor/core';
 import { CapacitorUpdater } from '@capgo/capacitor-updater';
@@ -130,6 +131,7 @@ export default function App() {
             <Route path="add" element={<AddEntry />} />
             <Route path="edit/:id" element={<AddEntry />} />
             <Route path="reports" element={<Reports />} />
+            <Route path="work-proof" element={<WorkProofCamera />} />
             <Route path="settings" element={<Settings />} />
             <Route path="profile" element={<Profile />} />
             <Route path="settings/language" element={<LanguageSettings />} />
