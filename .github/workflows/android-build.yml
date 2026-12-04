@@ -69,42 +69,57 @@ jobs:
         run: |
           gradle clean assembleDebug --no-daemon --stacktrace
 
-      # 11. Upload Debug APK
-      - name: Upload Debug APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: overtime-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
-          if-no-files-found: error
-
-      # 12. Prepare GitHub Release APK Assets
-      - name: Prepare Release APK Assets
+      # 11. Verify Debug APK & Prepare Direct Release Asset (.apk)
+      - name: Verify Debug APK and Prepare Release Asset
         run: |
-          rm -rf release_assets
-          mkdir -p release_assets
-          DEBUG_APK=$(find app/build/outputs/apk/debug -maxdepth 1 -name "*.apk" | head -n 1)
-          if [ -z "$DEBUG_APK" ]; then
-            echo "Debug APK was not generated"
+          DEBUG_APK="app/build/outputs/apk/debug/overtime.apk"
+          if [ ! -s "$DEBUG_APK" ]; then
+            echo "Error: Debug APK was not generated at $DEBUG_APK"
             exit 1
           fi
-          cp "$DEBUG_APK" release_assets/overtime-debug.apk
-          cp "$DEBUG_APK" release_assets/My-Overtime.apk
 
-      # 13. Publish APK to GitHub Releases (latest)
-      - name: Publish GitHub Release
+          APKSIGNER="${ANDROID_HOME}/build-tools/36.0.0/apksigner"
+          if [ -x "$APKSIGNER" ]; then
+            "$APKSIGNER" verify --print-certs "$DEBUG_APK"
+          fi
+
+          rm -rf release_assets
+          mkdir -p release_assets
+          cp "$DEBUG_APK" release_assets/overtime.apk
+          ls -lh release_assets/overtime.apk
+
+      # 12. Publish Raw .apk File Directly to GitHub Releases (latest)
+      - name: Publish APK to GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           VERSION=$(node -p "require('./package.json').version")
+          RELEASE_TITLE="My Overtime v$VERSION"
+          RELEASE_NOTES="Direct Android Debug APK build (v$VERSION). Download \`overtime.apk\` directly from the release assets below."
+
+          git tag -f latest "${{ github.sha }}"
+          git push origin refs/tags/latest --force
+
           if gh release view latest >/dev/null 2>&1; then
-            gh release upload latest release_assets/* --clobber
+            gh release upload latest release_assets/overtime.apk --clobber
             gh release edit latest \
-              --title "My Overtime v$VERSION" \
-              --notes "Latest Android Debug APK build (v$VERSION)." \
+              --title "$RELEASE_TITLE" \
+              --notes "$RELEASE_NOTES" \
               --latest
           else
-            gh release create latest release_assets/* \
-              --title "My Overtime v$VERSION" \
-              --notes "Latest Android Debug APK build (v$VERSION)." \
+            gh release create latest release_assets/overtime.apk \
+              --target "${{ github.sha }}" \
+              --title "$RELEASE_TITLE" \
+              --notes "$RELEASE_NOTES" \
               --latest
           fi
+
+      # 13. Verify Published Release Asset URL
+      - name: Verify GitHub Release APK Asset
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release view latest --json assets --jq '.assets[] | {name, size, url}'
+          APK_URL="https://github.com/${{ github.repository }}/releases/latest/download/overtime.apk"
+          echo "Verifying direct APK URL: $APK_URL"
+          curl -fsSIL "$APK_URL" | head -n 20
