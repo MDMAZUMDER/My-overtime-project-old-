@@ -12,7 +12,21 @@ Track overtime hours and minutes, calculate salary-based pay, export clean PDF r
 ![Capacitor](https://img.shields.io/badge/Capacitor-6-119eff?style=for-the-badge&logo=capacitor&logoColor=white)
 ![Firebase](https://img.shields.io/badge/Firebase-Firestore%20%26%20Auth-f59e0b?style=for-the-badge&logo=firebase&logoColor=white)
 
+<br />
+
+[![Download Android APK](https://img.shields.io/badge/Download_Android_APK-My--Overtime.apk-10b981?style=for-the-badge&logo=android&logoColor=white)](https://github.com/MDMAZUMDER/My-overtime-project-/releases/latest/download/My-Overtime.apk)
+[![Open Web App](https://img.shields.io/badge/Open_Web_App-Live-6366f1?style=for-the-badge&logo=googlechrome&logoColor=white)](https://my-overtime-app.web.app)
+
 </div>
+
+---
+
+## Download
+
+| Platform | Access | Notes |
+| :--- | :--- | :--- |
+| **Android** | [Download My-Overtime.apk](https://github.com/MDMAZUMDER/My-overtime-project-/releases/latest/download/My-Overtime.apk) | Direct APK download from [Latest Release](https://github.com/MDMAZUMDER/My-overtime-project-/releases/latest). Open the downloaded file on your phone to install. |
+| **Web App** | [my-overtime-app.web.app](https://my-overtime-app.web.app) | Runs directly in any modern mobile or desktop browser. |
 
 ---
 

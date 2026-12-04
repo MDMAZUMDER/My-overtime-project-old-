@@ -5,6 +5,11 @@ on:
     branches: [ "main" ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+  checks: write
+  pull-requests: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -108,7 +113,40 @@ jobs:
           path: app/build/outputs/apk/release/*.apk
           if-no-files-found: error
 
-      # 15. Prepare Firebase Hosting & Capgo OTA Bundle
+      # 15. Prepare GitHub Release APK Assets
+      - name: Prepare Release APK Assets
+        run: |
+          rm -rf release_assets
+          mkdir -p release_assets
+          cp app/build/outputs/apk/debug/overtime-debug.apk release_assets/overtime-debug.apk
+          if [ -f app/build/outputs/apk/release/overtime-release.apk ]; then
+            cp app/build/outputs/apk/release/overtime-release.apk release_assets/overtime-release.apk
+            cp app/build/outputs/apk/release/overtime-release.apk release_assets/My-Overtime.apk
+          else
+            cp app/build/outputs/apk/release/*.apk release_assets/ 2>/dev/null || true
+            cp app/build/outputs/apk/debug/overtime-debug.apk release_assets/My-Overtime.apk
+          fi
+
+      # 16. Publish APK to GitHub Releases (latest)
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          if gh release view latest >/dev/null 2>&1; then
+            gh release upload latest release_assets/* --clobber
+            gh release edit latest \
+              --title "My Overtime v$VERSION" \
+              --notes "Latest Android APK build (v$VERSION)." \
+              --latest
+          else
+            gh release create latest release_assets/* \
+              --title "My Overtime v$VERSION" \
+              --notes "Latest Android APK build (v$VERSION)." \
+              --latest
+          fi
+
+      # 17. Prepare Firebase Hosting & Capgo OTA Bundle
       - name: Prepare Hosting Files
         run: |
           rm -rf public_hosting
@@ -118,7 +156,7 @@ jobs:
           VERSION=$(node -p "require('./package.json').version")
           echo "{\"version\": \"$VERSION\", \"url\": \"https://my-overtime-app.web.app/bundle.zip\"}" > public_hosting/version.json
 
-      # 16. Deploy to Firebase Hosting
+      # 18. Deploy to Firebase Hosting
       - name: Deploy to Firebase Hosting
         uses: FirebaseExtended/action-hosting-deploy@v0
         with:
