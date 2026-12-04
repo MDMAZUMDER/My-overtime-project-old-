@@ -204,7 +204,12 @@ service cloud.firestore {
                        isValidHistory(incoming()) &&
                        incoming().userId == request.auth.uid &&
                        incoming().id == historyId;
-      allow update: if false;
+      allow update: if isValidId(historyId) &&
+                       isSignedIn() &&
+                       (existing().userId == request.auth.uid || isAdmin()) &&
+                       isValidHistory(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().id == existing().id;
       allow delete: if isValidId(historyId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
     }
   }

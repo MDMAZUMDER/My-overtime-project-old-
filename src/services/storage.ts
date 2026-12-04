@@ -19,6 +19,7 @@ import {
   OperationType,
   handleFirestoreError,
 } from "../firebase";
+import { calculateTotalStats } from "../lib/calculations";
 
 const KEYS = {
   SETTINGS: "ot_tracker_settings",
@@ -27,6 +28,7 @@ const KEYS = {
   HISTORY: "ot_tracker_history",
   SYNC_QUEUE: "ot_tracker_sync_queue",
   DELETED_TOMBSTONES: "ot_tracker_deleted_entries",
+  DELETED_HISTORY_TOMBSTONES: "ot_tracker_deleted_history",
   LAST_SYNC: "ot_tracker_last_sync",
 };
 
@@ -61,6 +63,14 @@ function getTombstones(): Record<string, string> {
 
 function saveTombstones(tombstones: Record<string, string>) {
   localStorage.setItem(KEYS.DELETED_TOMBSTONES, JSON.stringify(tombstones));
+}
+
+function getDeletedHistoryTombstones(): Record<string, string> {
+  return safeParse<Record<string, string>>(localStorage.getItem(KEYS.DELETED_HISTORY_TOMBSTONES), {});
+}
+
+function saveDeletedHistoryTombstones(tombstones: Record<string, string>) {
+  localStorage.setItem(KEYS.DELETED_HISTORY_TOMBSTONES, JSON.stringify(tombstones));
 }
 
 function updateSyncState(partial: Partial<SyncState>) {
@@ -371,6 +381,175 @@ export const StorageService = {
     return historyEntry;
   },
 
+  isLatestHistoryPeriod(historyId: string): boolean {
+    const history = this.getHistory();
+    return history.length > 0 && history[0].id === historyId;
+  },
+
+  async saveEntryToHistory(
+    historyId: string,
+    entry: OvertimeEntry,
+    userId?: string,
+    userEmail?: string | null,
+    userName?: string
+  ): Promise<HistoryEntry | null> {
+    const history = this.getHistory();
+    if (history.length === 0 || history[0].id !== historyId) {
+      return null;
+    }
+
+    const now = new Date().toISOString();
+    const preparedEntry: OvertimeEntry = {
+      id: entry.id,
+      date: entry.date,
+      hours: Math.min(24, Math.max(0.01, Number(entry.hours) || 0)),
+      rate: Math.max(0, Number(entry.rate) || 0),
+      note: (entry.note || "").slice(0, 500),
+      status: entry.status || "pending",
+      updatedAt: now,
+    };
+
+    const currentPeriod = history[0];
+    const existingEntries = [...currentPeriod.entries];
+    const index = existingEntries.findIndex((e) => e.id === preparedEntry.id);
+    if (index > -1) {
+      existingEntries[index] = preparedEntry;
+    } else {
+      existingEntries.push(preparedEntry);
+    }
+
+    const sortedEntries = existingEntries
+      .map(({ syncStatus: _s, ...rest }) => rest)
+      .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
+
+    const stats = calculateTotalStats(sortedEntries, this.getSettings());
+    const updatedHistory: HistoryEntry = {
+      ...currentPeriod,
+      startDate: sortedEntries[0].date,
+      endDate: sortedEntries[sortedEntries.length - 1].date,
+      totalHours: stats.totalHours,
+      totalEarnings: stats.totalEarnings,
+      entries: sortedEntries,
+    };
+
+    history[0] = updatedHistory;
+    this.saveHistory(history);
+
+    if (userId) {
+      const queue = getQueue().filter(
+        (q) => !((q.type === "update_history" || q.type === "delete_history") && q.entityId === historyId)
+      );
+      queue.push({
+        id: crypto.randomUUID(),
+        type: "update_history",
+        entityId: historyId,
+        payload: {
+          historyEntry: updatedHistory,
+          userEmail: userEmail || null,
+          userName: userName || null,
+        },
+        timestamp: now,
+      });
+      saveQueue(queue);
+
+      if (typeof navigator === "undefined" || navigator.onLine) {
+        await this.processSyncQueue(userId);
+      } else {
+        updateSyncState({ status: "offline" });
+      }
+    }
+
+    return updatedHistory;
+  },
+
+  async deleteEntryFromHistory(
+    historyId: string,
+    entryId: string,
+    userId?: string,
+    userEmail?: string | null,
+    userName?: string
+  ): Promise<HistoryEntry | null> {
+    const history = this.getHistory();
+    if (history.length === 0 || history[0].id !== historyId) {
+      return null;
+    }
+
+    const now = new Date().toISOString();
+    const currentPeriod = history[0];
+    const remainingEntries = currentPeriod.entries
+      .filter((e) => e.id !== entryId)
+      .map(({ syncStatus: _s, ...rest }) => rest)
+      .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
+
+    if (remainingEntries.length === 0) {
+      const nextHistory = history.slice(1);
+      this.saveHistory(nextHistory);
+
+      const deletedHistory = getDeletedHistoryTombstones();
+      deletedHistory[historyId] = now;
+      saveDeletedHistoryTombstones(deletedHistory);
+
+      if (userId) {
+        const queue = getQueue().filter(
+          (q) => !((q.type === "update_history" || q.type === "delete_history" || q.type === "close_calculation") && q.entityId === historyId)
+        );
+        queue.push({
+          id: crypto.randomUUID(),
+          type: "delete_history",
+          entityId: historyId,
+          timestamp: now,
+        });
+        saveQueue(queue);
+
+        if (typeof navigator === "undefined" || navigator.onLine) {
+          await this.processSyncQueue(userId);
+        } else {
+          updateSyncState({ status: "offline" });
+        }
+      }
+      return null;
+    }
+
+    const stats = calculateTotalStats(remainingEntries, this.getSettings());
+    const updatedHistory: HistoryEntry = {
+      ...currentPeriod,
+      startDate: remainingEntries[0].date,
+      endDate: remainingEntries[remainingEntries.length - 1].date,
+      totalHours: stats.totalHours,
+      totalEarnings: stats.totalEarnings,
+      entries: remainingEntries,
+    };
+
+    history[0] = updatedHistory;
+    this.saveHistory(history);
+
+    if (userId) {
+      const queue = getQueue().filter(
+        (q) => !((q.type === "update_history" || q.type === "delete_history") && q.entityId === historyId)
+      );
+      queue.push({
+        id: crypto.randomUUID(),
+        type: "update_history",
+        entityId: historyId,
+        payload: {
+          historyEntry: updatedHistory,
+          userEmail: userEmail || null,
+          userName: userName || null,
+        },
+        timestamp: now,
+      });
+      saveQueue(queue);
+
+      if (typeof navigator === "undefined" || navigator.onLine) {
+        await this.processSyncQueue(userId);
+      } else {
+        updateSyncState({ status: "offline" });
+      }
+    }
+
+    return updatedHistory;
+  },
+
   async processSyncQueue(userId: string): Promise<void> {
     if (!userId) return;
     if (typeof navigator !== "undefined" && !navigator.onLine) {
@@ -423,6 +602,26 @@ export const StorageService = {
             const companySnapshot = await getDocs(q);
             await Promise.all(companySnapshot.docs.map((d) => deleteDoc(d.ref)));
           }
+        } else if (op.type === "update_history") {
+          const { historyEntry, userEmail, userName } = op.payload;
+          const payload = {
+            ...historyEntry,
+            userId,
+            userEmail: userEmail || null,
+            userName: (userName || "").slice(0, 100) || null,
+          };
+          try {
+            await setDoc(doc(db, "history", historyEntry.id), payload);
+          } catch (updateErr: any) {
+            if (updateErr?.code === "permission-denied") {
+              await deleteDoc(doc(db, "history", historyEntry.id));
+              await setDoc(doc(db, "history", historyEntry.id), payload);
+            } else {
+              throw updateErr;
+            }
+          }
+        } else if (op.type === "delete_history") {
+          await deleteDoc(doc(db, "history", op.entityId));
         }
       } catch (err: any) {
         remaining.push(op);
@@ -546,11 +745,12 @@ export const StorageService = {
             query(collection(db, "history"), where("userId", "==", userId))
           );
           const cloudHistory = historySnapshot.docs.map((d) => d.data() as HistoryEntry);
+          const deletedHistory = getDeletedHistoryTombstones();
           const localHistory = this.getHistory();
           const historyMap = new Map<string, HistoryEntry>();
           for (const h of localHistory) historyMap.set(h.id, h);
           for (const h of cloudHistory) {
-            if (h && h.id && !historyMap.has(h.id)) {
+            if (h && h.id && !deletedHistory[h.id] && !historyMap.has(h.id)) {
               historyMap.set(h.id, h);
             }
           }

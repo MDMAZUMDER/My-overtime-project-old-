@@ -1,7 +1,7 @@
 import React, { useState, useMemo } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { cn } from "../lib/utils";
-import { format, startOfMonth, endOfMonth, startOfWeek, endOfWeek, eachDayOfInterval, isSameMonth, isToday, startOfDay, parseISO, isAfter, isBefore } from "date-fns";
+import { format, startOfMonth, endOfMonth, startOfWeek, endOfWeek, eachDayOfInterval, isSameMonth, isToday, startOfDay, parseISO } from "date-fns";
 
 interface CalendarProps {
   selectedDate: string;
@@ -100,20 +100,16 @@ export default function Calendar({
             const dateStr = format(day, "yyyy-MM-dd");
             const isSelected = selectedDate === dateStr;
             const isCurrentMonth = isSameMonth(day, currentMonth);
-            const isPastMonth = isBefore(startOfMonth(day), startOfMonth(today));
-            const isFuture = isAfter(startOfDay(day), today);
-            const isDisabled = isFuture || isPastMonth;
             const hasEntry = highlightedDates.includes(dateStr);
 
             return (
               <button
                 key={i}
                 type="button"
-                disabled={isDisabled}
                 onClick={() => onDateSelect(dateStr)}
                 className={cn(
                   "relative h-9 w-9 flex items-center justify-center rounded-xl text-[11px] transition-all mx-auto font-bold",
-                  (!isCurrentMonth || isDisabled) ? "text-white/10 pointer-events-none" : "text-white/80 hover:bg-white/5 hover:scale-105",
+                  !isCurrentMonth ? "text-white/30 hover:bg-white/5 hover:text-white/70" : "text-white/80 hover:bg-white/5 hover:scale-105",
                   isSelected && "bg-primary text-white hover:bg-primary hover:scale-100 shadow-[0_4px_12px_-2px_rgba(var(--primary-rgb),0.3)]",
                   !isSelected && isToday(day) && "text-primary border border-primary/20"
                 )}

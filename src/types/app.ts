@@ -23,7 +23,7 @@ export interface OvertimeEntry {
 
 export interface SyncOperation {
   id: string;
-  type: 'upsert_entry' | 'delete_entry' | 'save_profile' | 'close_calculation';
+  type: 'upsert_entry' | 'delete_entry' | 'save_profile' | 'close_calculation' | 'update_history' | 'delete_history';
   entityId: string;
   payload?: any;
   timestamp: string;

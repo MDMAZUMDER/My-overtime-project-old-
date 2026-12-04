@@ -3,8 +3,8 @@ import { useStrings } from "../hooks/useStrings";
 import { cn } from "../lib/utils";
 import { StorageService } from "../services/storage";
 import { OvertimeEntry, HistoryEntry } from "../types/app";
-import { Calendar, Clock, FileText, Trash2, Edit2, AlertCircle, TrendingUp, Download, Share2, Loader2, ArrowLeft, History, CheckCircle2 } from "lucide-react";
-import { useNavigate } from "react-router-dom";
+import { Calendar, Clock, FileText, Trash2, Edit2, AlertCircle, TrendingUp, Download, Loader2, ArrowLeft, History, CheckCircle2, Plus } from "lucide-react";
+import { useNavigate, useLocation } from "react-router-dom";
 import { calculateTotalStats, calculateHourlyRate, calculateEntryEarnings, getEffectiveEntryRate, formatDuration } from "../lib/calculations";
 import { PDFService } from "../services/pdf";
 import { Tooltip } from "../components/ui/Tooltip";
@@ -13,10 +13,12 @@ import { useFirebase } from "../components/FirebaseProvider";
 export default function Reports() {
   const STRINGS = useStrings();
   const navigate = useNavigate();
-  const [activeTab, setActiveTab] = useState("recent");
+  const location = useLocation();
+  const navState = location.state as { activeTab?: string; expandedHistoryId?: string } | null;
+  const [activeTab, setActiveTab] = useState(navState?.activeTab || "recent");
   const [entries, setEntries] = useState<OvertimeEntry[]>(StorageService.getEntries());
   const [history, setHistory] = useState<HistoryEntry[]>(StorageService.getHistory());
-  const [deleteId, setDeleteId] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<{ entryId: string; historyId?: string } | null>(null);
   const [isExporting, setIsExporting] = useState(false);
   const [showCloseConfirm, setShowCloseConfirm] = useState(false);
   const { user, profile } = useFirebase();
@@ -69,7 +71,7 @@ export default function Reports() {
     return sorted;
   }, [entries, activeTab]);
 
-  const [expandedHistoryId, setExpandedHistoryId] = useState<string | null>(null);
+  const [expandedHistoryId, setExpandedHistoryId] = useState<string | null>(navState?.expandedHistoryId || null);
 
   const stats = useMemo(() => {
     return calculateTotalStats(filteredEntries, settings);
@@ -108,14 +110,24 @@ export default function Reports() {
   }, [groupedByMonth]);
 
   const handleDelete = async () => {
-    if (deleteId) {
-      await StorageService.deleteEntry(deleteId, user?.uid);
-      setDeleteId(null);
+    if (deleteTarget) {
+      if (deleteTarget.historyId) {
+        await StorageService.deleteEntryFromHistory(
+          deleteTarget.historyId,
+          deleteTarget.entryId,
+          user?.uid,
+          user?.email,
+          profile?.fullName
+        );
+      } else {
+        await StorageService.deleteEntry(deleteTarget.entryId, user?.uid);
+      }
+      setDeleteTarget(null);
     }
   };
 
   const handleCloseCalculation = async () => {
-    StorageService.closeCalculation(
+    const closed = StorageService.closeCalculation(
       overallStats.totalHours,
       overallStats.totalEarnings,
       user?.uid,
@@ -126,6 +138,9 @@ export default function Reports() {
 
     setShowCloseConfirm(false);
     setActiveTab("history");
+    if (closed) {
+      setExpandedHistoryId(closed.id);
+    }
   };
 
   const handleExport = async (action: 'open' | 'share', customEntries?: OvertimeEntry[], customTitle?: string) => {
@@ -247,7 +262,12 @@ export default function Reports() {
         {activeTab === 'history' ? (
           <div className="space-y-4">
             {history.length > 0 ? (
-            history.map((item) => (
+            history.map((item, index) => {
+              const isLatestPeriod = index === 0;
+              const sortedSubEntries = [...item.entries].sort(
+                (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()
+              );
+              return (
               <div 
                 key={item.id} 
                 className={cn(
@@ -297,32 +317,79 @@ export default function Reports() {
 
                 {expandedHistoryId === item.id && (
                   <div className="pt-3 border-t border-outline/5 space-y-2 animate-in fade-in slide-in-from-top-1 duration-200">
-                    <p className="text-[10px] font-bold text-on-surface-variant uppercase opacity-40 px-1">{STRINGS.dashboard.recentEntries}</p>
-                    {item.entries.map((subEntry) => (
-                      <div key={subEntry.id} className="flex justify-between items-center bg-surface/30 p-2 rounded-lg text-xs">
-                        <div className="flex items-center space-x-2">
-                          <span className="font-bold text-on-surface-variant">{formatDate(subEntry.date)}</span>
+                    <div className="flex items-center justify-between px-1">
+                      <p className="text-[10px] font-bold text-on-surface-variant uppercase opacity-40">{STRINGS.dashboard.recentEntries}</p>
+                      {isLatestPeriod && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            navigate(`/add?historyId=${encodeURIComponent(item.id)}`);
+                          }}
+                          className="inline-flex items-center space-x-1 text-[10px] font-bold text-primary bg-primary/10 hover:bg-primary/20 px-2.5 py-1 rounded-full transition-colors"
+                        >
+                          <Plus className="w-3 h-3" />
+                          <span>{STRINGS.tabs.addEntry}</span>
+                        </button>
+                      )}
+                    </div>
+                    {sortedSubEntries.map((subEntry) => (
+                      <div key={subEntry.id} className="flex justify-between items-center bg-surface/30 p-2.5 rounded-xl text-xs gap-2">
+                        <div className="flex items-center space-x-2 min-w-0">
+                          <span className="font-bold text-on-surface-variant shrink-0">{formatDate(subEntry.date)}</span>
                           <span className="opacity-40">|</span>
-                          <span className="text-primary font-medium">
+                          <span className="text-primary font-medium shrink-0">
                             {formatDuration(subEntry.hours, STRINGS.addEntry.hoursUnit, STRINGS.addEntry.minutesUnit)}
                           </span>
                         </div>
-                        <span className="text-secondary opacity-80">
-                          {settings.overtime.currency} {calculateEntryEarnings(
-                            subEntry,
-                            subEntry.rate && subEntry.rate > 0
-                              ? subEntry.rate
-                              : item.totalHours > 0
-                                ? item.totalEarnings / item.totalHours
-                                : 0
-                          ).toFixed(2)}
-                        </span>
+                        <div className="flex items-center space-x-2 shrink-0">
+                          <span className="text-secondary opacity-80 font-semibold">
+                            {settings.overtime.currency} {calculateEntryEarnings(
+                              subEntry,
+                              subEntry.rate && subEntry.rate > 0
+                                ? subEntry.rate
+                                : item.totalHours > 0
+                                  ? item.totalEarnings / item.totalHours
+                                  : 0
+                            ).toFixed(2)}
+                          </span>
+                          {isLatestPeriod && (
+                            <div className="flex items-center space-x-1 pl-1">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  navigate(`/edit/${subEntry.id}?historyId=${encodeURIComponent(item.id)}`);
+                                }}
+                                className="p-1.5 text-on-surface-variant hover:text-primary hover:bg-primary/10 rounded-full transition-colors"
+                                title={STRINGS.addEntry.editEntry}
+                              >
+                                <Edit2 className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  setDeleteTarget({ entryId: subEntry.id, historyId: item.id });
+                                }}
+                                className="p-1.5 text-on-surface-variant hover:text-red-500 hover:bg-red-500/10 rounded-full transition-colors"
+                                title={STRINGS.common.delete}
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          )}
+                        </div>
                       </div>
                     ))}
                   </div>
                 )}
               </div>
-            ))
+              );
+            })
           ) : (
             <div className="bg-surface-variant/20 border border-dashed border-outline/30 rounded-[32px] p-12 flex flex-col items-center justify-center text-on-surface-variant/40 space-y-4 text-center">
               <div className="w-16 h-16 bg-surface-variant/50 rounded-full flex items-center justify-center">
@@ -352,7 +419,7 @@ export default function Reports() {
                       STRINGS={STRINGS} 
                       settings={settings} 
                       onEdit={() => navigate(`/edit/${entry.id}`)}
-                      onDelete={() => setDeleteId(entry.id)}
+                      onDelete={() => setDeleteTarget({ entryId: entry.id })}
                       formatDate={formatDate}
                       hourlyRate={calculateHourlyRate(settings)}
                     />
@@ -370,7 +437,7 @@ export default function Reports() {
                 STRINGS={STRINGS} 
                 settings={settings} 
                 onEdit={() => navigate(`/edit/${entry.id}`)}
-                onDelete={() => setDeleteId(entry.id)}
+                onDelete={() => setDeleteTarget({ entryId: entry.id })}
                 formatDate={formatDate}
                 hourlyRate={calculateHourlyRate(settings)}
               />
@@ -396,10 +463,10 @@ export default function Reports() {
       </div>
 
       {/* Delete Confirmation Dialog */}
-      {deleteId && (
+      {deleteTarget && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
           <div
-            onClick={() => setDeleteId(null)}
+            onClick={() => setDeleteTarget(null)}
             className="absolute inset-0 bg-black/60 backdrop-blur-sm"
           />
           <div
@@ -414,7 +481,7 @@ export default function Reports() {
             </p>
             <div className="flex space-x-3 pt-2">
               <button
-                onClick={() => setDeleteId(null)}
+                onClick={() => setDeleteTarget(null)}
                 className="flex-1 py-3 px-4 rounded-xl font-bold text-on-surface-variant hover:bg-surface-variant transition-colors"
               >
                 {STRINGS.common.cancel}

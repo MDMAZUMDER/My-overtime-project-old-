@@ -38,34 +38,6 @@ Track overtime hours and minutes, calculate salary-based pay, export clean PDF r
 
 ---
 
-## Local Setup
-
-```bash
-# 1. Install dependencies
-npm ci
-
-# 2. Start development server
-npm run dev
-
-# 3. Type check and production build
-npm run lint && npm run build
-
-# 4. Sync Android project
-npx cap sync android
-```
-
----
-
-## Automated Builds (GitHub Actions)
-
-Pushing to the `main` branch automatically:
-1. Builds **Debug and Release APKs** and uploads them as GitHub Actions artifacts.
-2. Deploys the web bundle and OTA update package to **Firebase Hosting**.
-
-> **Required GitHub Secrets:** `FIREBASE_SERVICE_ACCOUNT_MY_OVERTIME_APP`, and optionally `GOOGLE_SERVICES_JSON` and release signing keys (`ANDROID_KEYSTORE_*`).
-
----
-
 <div align="center">
 
 **My Overtime** — Built for reliable time and earnings tracking

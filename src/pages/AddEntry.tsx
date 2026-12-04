@@ -2,7 +2,7 @@ import { useState, useEffect, FormEvent, useMemo, useRef } from "react";
 import { useStrings } from "../hooks/useStrings";
 import { StorageService } from "../services/storage";
 import { OvertimeEntry } from "../types/app";
-import { useNavigate, useParams, useLocation } from "react-router-dom";
+import { useNavigate, useParams, useLocation, useSearchParams } from "react-router-dom";
 import { ArrowLeft, Save, TrendingUp, BarChart3, Calendar as CalendarIcon, ChevronRight, Clock } from "lucide-react";
 import { format, parseISO } from "date-fns";
 import { calculateHourlyRate, getBarChartData, hoursAndMinutesToDecimal, decimalToHoursAndMinutes, formatDuration, roundCurrency, getEffectiveEntryRate } from "../lib/calculations";
@@ -25,18 +25,28 @@ export default function AddEntry() {
   const STRINGS = useStrings();
   const navigate = useNavigate();
   const location = useLocation();
+  const [searchParams] = useSearchParams();
   const { id } = useParams();
+  const historyId = searchParams.get("historyId") || (location.state as { historyId?: string } | null)?.historyId || null;
+  const isEditableHistory = historyId ? StorageService.isLatestHistoryPeriod(historyId) : false;
   const { user, profile } = useFirebase();
   const settings = StorageService.getSettings();
   const hourlyRate = useMemo(() => calculateHourlyRate(settings), [settings]);
-  const [entries, setEntries] = useState<OvertimeEntry[]>(StorageService.getEntries());
+  const [entries] = useState<OvertimeEntry[]>(StorageService.getEntries());
+  const calendarHighlightedDates = useMemo(() => {
+    if (historyId && isEditableHistory) {
+      const targetHistory = StorageService.getHistory().find(h => h.id === historyId);
+      return targetHistory ? targetHistory.entries.map(e => e.date) : [];
+    }
+    return entries.map(e => e.date);
+  }, [entries, historyId, isEditableHistory]);
 
   const barData = useMemo(() => {
     return getBarChartData(entries, 7);
   }, [entries]);
 
   const [entry, setEntry] = useState<Partial<OvertimeEntry>>({
-    date: location.state?.date || new Date().toISOString().split('T')[0],
+    date: (location.state as { date?: string } | null)?.date || new Date().toISOString().split('T')[0],
     hours: 0,
     note: "",
   });
@@ -54,8 +64,9 @@ export default function AddEntry() {
 
   useEffect(() => {
     if (id) {
-      const localEntries = StorageService.getEntries();
-      const found = localEntries.find(e => e.id === id);
+      const found = historyId && isEditableHistory
+        ? StorageService.getHistory().find(h => h.id === historyId)?.entries.find(e => e.id === id)
+        : StorageService.getEntries().find(e => e.id === id);
       if (found) {
         setEntry(found);
         const { hours, minutes } = decimalToHoursAndMinutes(found.hours);
@@ -63,7 +74,7 @@ export default function AddEntry() {
         setMinutesInput(minutes > 0 ? String(minutes) : "");
       }
     }
-  }, [id]);
+  }, [id, historyId, isEditableHistory]);
 
   const parsedHours = Math.max(0, parseInt(hoursInput || "0", 10) || 0);
   const parsedMinutes = Math.min(59, Math.max(0, parseInt(minutesInput || "0", 10) || 0));
@@ -91,6 +102,25 @@ export default function AddEntry() {
       note: entry.note || "",
       status: entry.status || 'pending'
     };
+
+    if (historyId) {
+      if (isEditableHistory) {
+        await StorageService.saveEntryToHistory(
+          historyId,
+          newEntry,
+          user?.uid,
+          user?.email,
+          profile?.fullName
+        );
+      }
+      navigate("/reports", {
+        state: {
+          activeTab: "history",
+          expandedHistoryId: historyId,
+        },
+      });
+      return;
+    }
 
     await StorageService.saveEntry(newEntry, user?.uid);
 
@@ -120,7 +150,7 @@ export default function AddEntry() {
                 onCancel={() => setShowCalendar(false)}
                 onClear={() => setEntry({ ...entry, date: "" })}
                 onSet={() => setShowCalendar(false)}
-                highlightedDates={entries.map(e => e.date)}
+                highlightedDates={calendarHighlightedDates}
                 STRINGS={STRINGS}
               />
             </div>
