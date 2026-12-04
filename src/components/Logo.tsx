@@ -1,4 +1,4 @@
-import { Clock, TrendingUp } from "lucide-react";
+import { useStrings } from "../hooks/useStrings";
 
 interface LogoProps {
   className?: string;
@@ -8,8 +8,10 @@ interface LogoProps {
 }
 
 export default function Logo({ className = "", iconSize = 24, showText = true, textSize = "text-xl" }: LogoProps) {
+  const STRINGS = useStrings();
+
   return (
-    <div className={`flex items-center space-x-3 ${className}`}>
+    <div className={`flex items-center gap-2.5 ${className}`}>
       <div className="relative group transition-transform hover:scale-105 active:scale-95 duration-300">
         {/* Main Logo Container */}
         <div 
@@ -48,10 +50,13 @@ export default function Logo({ className = "", iconSize = 24, showText = true, t
       </div>
 
       {showText && (
-        <div className="flex flex-col">
-          <h1 className={`${textSize} font-black tracking-tighter text-on-surface flex items-center`}>
+        <div className="flex flex-col min-w-0">
+          <h1 className={`${textSize} font-black tracking-tighter text-on-surface flex items-center leading-none`}>
             OverTime
           </h1>
+          <p className="text-[10px] font-semibold text-on-surface-variant/75 leading-tight mt-0.5 truncate">
+            {STRINGS.splash.tagline}
+          </p>
         </div>
       )}
     </div>

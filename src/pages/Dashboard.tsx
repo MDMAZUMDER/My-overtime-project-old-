@@ -7,9 +7,11 @@ import { Link } from "react-router-dom";
 import { calculateTotalStats, calculateEntryEarnings, getEffectiveEntryRate, formatDuration } from "../lib/calculations";
 import Logo from "../components/Logo";
 import { Tooltip } from "../components/ui/Tooltip";
+import { useFirebase } from "../components/FirebaseProvider";
 
 export default function Dashboard() {
   const STRINGS = useStrings();
+  const { profile: firebaseProfile } = useFirebase();
   const [profile, setProfile] = useState<UserProfile | null>(StorageService.getProfile());
   const [entries, setEntries] = useState<OvertimeEntry[]>(StorageService.getEntries());
   const [settings, setSettings] = useState(StorageService.getSettings());
@@ -50,21 +52,56 @@ export default function Dashboard() {
       .slice(0, 4);
   }, [entries]);
 
+  const activeProfile = profile || firebaseProfile;
+  const rawName = activeProfile?.fullName?.trim();
+  const hasCustomName = Boolean(rawName && rawName !== "User");
+  const displayName = hasCustomName ? rawName! : STRINGS.dashboard.guest;
+  const subtitleText =
+    activeProfile?.designation?.trim() || activeProfile?.companyName?.trim() || "";
+  const asciiInitial =
+    hasCustomName && /^[A-Za-z0-9]/.test(rawName!)
+      ? rawName!.charAt(0).toUpperCase()
+      : "";
+
   return (
     <div className="space-y-8 pb-24">
-      <header className="flex items-center justify-between gap-2">
-        <Logo iconSize={16} textSize="text-lg" />
+      <header className="flex items-center justify-between gap-2 pt-1">
+        <div className="min-w-0 shrink-0">
+          <Logo iconSize={18} textSize="text-lg" />
+        </div>
         <Link
           to="/profile"
           aria-label={STRINGS.profile.title}
-          className="flex items-center justify-center bg-surface-variant/50 p-1 rounded-full border border-outline/10"
+          className="group flex items-center gap-2.5 min-w-0 rounded-2xl py-1 ps-2 pe-1 hover:bg-surface-variant/40 active:scale-[0.98] transition-all"
         >
-          <div className="w-8 h-8 rounded-full bg-primary-container flex items-center justify-center overflow-hidden shrink-0">
-            {profile?.profilePhoto ? (
-              <img src={profile.profilePhoto} alt="Profile" className="w-full h-full object-cover" />
-            ) : (
-              <User className="w-5 h-5 text-on-primary-container opacity-40" />
+          <div className="min-w-0 text-end">
+            <p className="text-sm font-bold text-on-surface truncate leading-tight">
+              {displayName}
+            </p>
+            {subtitleText && (
+              <p className="text-[11px] font-medium text-on-surface-variant/75 truncate leading-tight mt-0.5">
+                {subtitleText}
+              </p>
             )}
+          </div>
+          <div className="relative w-10 h-10 rounded-full p-0.5 bg-gradient-to-br from-primary/60 via-primary/25 to-primary-container shadow-sm shrink-0 group-hover:from-primary group-hover:to-primary/50 transition-colors">
+            <div className="w-full h-full rounded-full bg-surface flex items-center justify-center overflow-hidden">
+              {activeProfile?.profilePhoto ? (
+                <img
+                  src={activeProfile.profilePhoto}
+                  alt={displayName}
+                  className="w-full h-full object-cover"
+                />
+              ) : asciiInitial ? (
+                <div className="w-full h-full bg-gradient-to-br from-primary to-primary/80 text-on-primary flex items-center justify-center text-sm font-bold">
+                  {asciiInitial}
+                </div>
+              ) : (
+                <div className="w-full h-full bg-primary-container/70 text-primary flex items-center justify-center">
+                  <User className="w-4.5 h-4.5" />
+                </div>
+              )}
+            </div>
           </div>
         </Link>
       </header>
