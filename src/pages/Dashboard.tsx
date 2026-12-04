@@ -7,11 +7,9 @@ import { Link } from "react-router-dom";
 import { calculateTotalStats, calculateEntryEarnings, getEffectiveEntryRate, formatDuration } from "../lib/calculations";
 import Logo from "../components/Logo";
 import { Tooltip } from "../components/ui/Tooltip";
-import { useFirebase } from "../components/FirebaseProvider";
 
 export default function Dashboard() {
   const STRINGS = useStrings();
-  const { profile: firebaseProfile } = useFirebase();
   const [profile, setProfile] = useState<UserProfile | null>(StorageService.getProfile());
   const [entries, setEntries] = useState<OvertimeEntry[]>(StorageService.getEntries());
   const [settings, setSettings] = useState(StorageService.getSettings());
@@ -52,7 +50,7 @@ export default function Dashboard() {
       .slice(0, 4);
   }, [entries]);
 
-  const activeProfile = profile || firebaseProfile;
+  const activeProfile = profile;
   const rawName = activeProfile?.fullName?.trim();
   const hasCustomName = Boolean(rawName && rawName !== "User");
   const displayName = hasCustomName ? rawName! : STRINGS.dashboard.guest;

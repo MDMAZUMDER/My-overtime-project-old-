@@ -6,7 +6,6 @@ import { useNavigate, useParams, useLocation, useSearchParams } from "react-rout
 import { ArrowLeft, Save, TrendingUp, BarChart3, Calendar as CalendarIcon, ChevronRight, Clock } from "lucide-react";
 import { format, parseISO } from "date-fns";
 import { calculateHourlyRate, getBarChartData, hoursAndMinutesToDecimal, decimalToHoursAndMinutes, formatDuration, roundCurrency, getEffectiveEntryRate } from "../lib/calculations";
-import { useFirebase } from "../components/FirebaseProvider";
 import { ValidationTooltip } from "../components/ui/ValidationTooltip";
 import Calendar from "../components/Calendar";
 import { motion, AnimatePresence } from "motion/react";
@@ -29,7 +28,6 @@ export default function AddEntry() {
   const { id } = useParams();
   const historyId = searchParams.get("historyId") || (location.state as { historyId?: string } | null)?.historyId || null;
   const isEditableHistory = historyId ? StorageService.isLatestHistoryPeriod(historyId) : false;
-  const { user, profile } = useFirebase();
   const settings = StorageService.getSettings();
   const hourlyRate = useMemo(() => calculateHourlyRate(settings), [settings]);
   const [entries] = useState<OvertimeEntry[]>(StorageService.getEntries());
@@ -105,13 +103,7 @@ export default function AddEntry() {
 
     if (historyId) {
       if (isEditableHistory) {
-        await StorageService.saveEntryToHistory(
-          historyId,
-          newEntry,
-          user?.uid,
-          user?.email,
-          profile?.fullName
-        );
+        await StorageService.saveEntryToHistory(historyId, newEntry);
       }
       navigate("/reports", {
         state: {
@@ -122,7 +114,7 @@ export default function AddEntry() {
       return;
     }
 
-    await StorageService.saveEntry(newEntry, user?.uid);
+    await StorageService.saveEntry(newEntry);
 
     navigate("/reports");
   };

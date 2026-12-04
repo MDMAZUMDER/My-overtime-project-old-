@@ -17,23 +17,7 @@ export interface OvertimeEntry {
   rate?: number; // Store historical rate at the time of entry
   note?: string;
   status?: 'pending' | 'approved' | 'rejected';
-  updatedAt?: string; // ISO timestamp for conflict resolution
-  syncStatus?: 'synced' | 'pending'; // Local offline sync status
-}
-
-export interface SyncOperation {
-  id: string;
-  type: 'upsert_entry' | 'delete_entry' | 'save_profile' | 'close_calculation' | 'update_history' | 'delete_history';
-  entityId: string;
-  payload?: any;
-  timestamp: string;
-}
-
-export interface SyncState {
-  status: 'idle' | 'syncing' | 'synced' | 'offline' | 'error';
-  pendingCount: number;
-  lastSyncedAt?: string;
-  error?: string;
+  updatedAt?: string;
 }
 
 export interface HistoryEntry {
@@ -44,34 +28,6 @@ export interface HistoryEntry {
   totalEarnings: number;
   entries: OvertimeEntry[];
   closedAt: string;
-}
-
-export interface WorkProofRecord {
-  id: string;
-  userId?: string;
-  capturedAtIso: string;
-  saudiDateTime: string;
-  locationAvailable: boolean;
-  latitude: number | null;
-  longitude: number | null;
-  accuracyMeters: number | null;
-  mapsUrl: string | null;
-  imageWidth: number;
-  imageHeight: number;
-  contentHash: string;
-  originalFileName: string;
-  watermarkedFileName: string;
-  originalFileUri?: string;
-  watermarkedFileUri?: string;
-  originalStoragePath?: string;
-  watermarkedStoragePath?: string;
-  originalDownloadUrl?: string;
-  watermarkedDownloadUrl?: string;
-  note?: string;
-  syncStatus: 'pending' | 'syncing' | 'synced' | 'error' | 'offline';
-  syncError?: string;
-  syncedAt?: string;
-  createdAt: string;
 }
 
 export type Language = 'bn' | 'en' | 'ar' | 'ur';

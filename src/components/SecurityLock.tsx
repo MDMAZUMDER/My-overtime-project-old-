@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { Lock, Fingerprint, ShieldAlert } from "lucide-react";
-import { NativeBiometric } from "capacitor-native-biometric";
+import { NativeBiometric } from "@capgo/capacitor-native-biometric";
 import { useStrings } from "../hooks/useStrings";
 import { Capacitor } from "@capacitor/core";
 

@@ -1,4 +1,4 @@
-import { useState, useEffect, ChangeEvent, useRef, ReactNode } from "react";
+import { useState, useEffect, useMemo, ChangeEvent, useRef, ReactNode } from "react";
 import { Camera, Save, User, IdCard, Building2, QrCode, X, CheckCircle2, Image as ImageIcon, AlertCircle, Share2, Download, ArrowLeft, Copy, Calendar } from "lucide-react";
 import { Capacitor } from '@capacitor/core';
 import { Filesystem, Directory } from '@capacitor/filesystem';
@@ -7,9 +7,7 @@ import { useStrings } from "../hooks/useStrings";
 import { StorageService } from "../services/storage";
 import { UserProfile } from "../types/app";
 import { cn } from "../lib/utils";
-import { useFirebase } from "../components/FirebaseProvider";
-import { db, doc, setDoc, getDoc, handleFirestoreError, OperationType, onSnapshot, query, collection, where } from "../firebase";
-import { Html5QrcodeScanner, Html5Qrcode } from "html5-qrcode";
+import { Html5Qrcode } from "html5-qrcode";
 import { QRCodeCanvas } from "qrcode.react";
 import { useNavigate } from "react-router-dom";
 import { ValidationTooltip } from "../components/ui/ValidationTooltip";
@@ -17,7 +15,7 @@ import { ValidationTooltip } from "../components/ui/ValidationTooltip";
 export default function Profile() {
   const STRINGS = useStrings();
   const navigate = useNavigate();
-  const { user, profile: firebaseProfile } = useFirebase();
+  const localUserId = useMemo(() => StorageService.getLocalUserId(), []);
   const [profile, setProfile] = useState<UserProfile>({
     fullName: "",
     companyName: "",
@@ -37,7 +35,6 @@ export default function Profile() {
   const [toast, setToast] = useState<{ message: string, type: 'success' | 'error' } | null>(null);
   const [showValidation, setShowValidation] = useState<{ field: string | null, message: string | null }>({ field: null, message: null });
   const [scannedCompany, setScannedCompany] = useState<{ id: string, name: string } | null>(null);
-  const [pendingRequest, setPendingRequest] = useState<any>(null);
   const validationTimer = useRef<NodeJS.Timeout | null>(null);
 
   const triggerValidation = (field: string, message: string) => {
@@ -46,13 +43,12 @@ export default function Profile() {
     validationTimer.current = setTimeout(() => setShowValidation({ field: null, message: null }), 3000);
   };
 
-  const scannerRef = useRef<Html5QrcodeScanner | null>(null);
   const html5QrCodeRef = useRef<Html5Qrcode | null>(null);
   const qrRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const savedProfile = StorageService.getProfile();
-    let initialProfile = savedProfile || firebaseProfile || {
+    const initialProfile: UserProfile = savedProfile || {
       fullName: "",
       companyName: "",
       employeeId: "SRH - ",
@@ -63,40 +59,17 @@ export default function Profile() {
       companyId: "",
     };
 
-    if (initialProfile.employeeId === "" || !initialProfile.employeeId.startsWith("SRH - ")) {
-      initialProfile.employeeId = "SRH - " + (initialProfile.employeeId.replace(/\D/g, "").slice(0, 5));
+    if (initialProfile.employeeId === "" || !initialProfile.employeeId?.startsWith("SRH - ")) {
+      initialProfile.employeeId = "SRH - " + ((initialProfile.employeeId || "").replace(/\D/g, "").slice(0, 5));
     }
 
     setProfile(initialProfile);
     setLastSavedProfile(JSON.parse(JSON.stringify(initialProfile)));
-    
-    if (!savedProfile && !firebaseProfile) {
+
+    if (!savedProfile) {
       setIsEditing(true);
     }
-  }, [firebaseProfile, user?.uid]);
-
-  useEffect(() => {
-    if (!user) return;
-
-    // Listen for pending connection requests
-    const q = query(
-      collection(db, 'connection_requests'),
-      where('userId', '==', user.uid),
-      where('status', '==', 'pending')
-    );
-
-    const unsubscribe = onSnapshot(q, (snapshot) => {
-      if (!snapshot.empty) {
-        setPendingRequest(snapshot.docs[0].data());
-      } else {
-        setPendingRequest(null);
-      }
-    }, (error) => {
-      handleFirestoreError(error, OperationType.GET, 'connection_requests');
-    });
-
-    return () => unsubscribe();
-  }, [user]);
+  }, []);
 
   useEffect(() => {
     if (toast) {
@@ -239,61 +212,53 @@ export default function Profile() {
       }
     }
 
-    setConnectionStatus('connecting');
-    try {
-      const companyDoc = await getDoc(doc(db, 'companies', decodedText));
-      if (companyDoc.exists()) {
-        const companyData = companyDoc.data();
-        setScannedCompany({ id: decodedText, name: companyData.name });
-        setConnectionStatus('idle');
-      } else {
-        setConnectionStatus('error');
-        setErrorMessage(STRINGS.profile.companyNotFound);
-        setTimeout(() => {
-          setConnectionStatus('idle');
-          setErrorMessage(null);
-        }, 3000);
-      }
-    } catch (error) {
-      console.error('Error connecting to company:', error);
+    const trimmed = decodedText.trim();
+    if (!trimmed) {
       setConnectionStatus('error');
-      setErrorMessage(STRINGS.profile.connectionError);
+      setErrorMessage(STRINGS.profile.noQrFound);
       setTimeout(() => {
         setConnectionStatus('idle');
         setErrorMessage(null);
       }, 3000);
+      return;
     }
+
+    let companyId = trimmed;
+    let companyName = trimmed;
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (parsed && typeof parsed === 'object') {
+        companyId = String(parsed.id || parsed.companyId || trimmed).trim();
+        companyName = String(parsed.name || parsed.companyName || companyId).trim();
+      }
+    } catch {
+      // Plain-text QR payload
+    }
+
+    setScannedCompany({ id: companyId, name: companyName });
+    setConnectionStatus('idle');
   };
 
   const handleConnect = async () => {
-    if (!scannedCompany || !user) return;
-    
-    setConnectionStatus('connecting');
-    try {
-      // Create a connection request in Firestore
-      const requestId = `${user.uid}_${scannedCompany.id}`;
-      await setDoc(doc(db, 'connection_requests', requestId), {
-        userId: user.uid,
-        companyId: scannedCompany.id,
-        userName: profile.fullName,
-        companyName: scannedCompany.name,
-        status: 'pending',
-        createdAt: new Date().toISOString()
-      });
+    if (!scannedCompany) return;
 
-      setConnectionStatus('success');
-      setToast({ message: STRINGS.profile.requestSent, type: 'success' });
-      
-      setTimeout(() => {
-        setShowQrView(false);
-        setConnectionStatus('idle');
-        setScannedCompany(null);
-      }, 2000);
-    } catch (error) {
-      console.error('Error sending connection request:', error);
-      setConnectionStatus('error');
-      setErrorMessage(STRINGS.profile.connectionError);
-    }
+    const updatedProfile: UserProfile = {
+      ...profile,
+      companyId: scannedCompany.id,
+      companyName: scannedCompany.name,
+    };
+
+    await StorageService.saveProfile(updatedProfile);
+    setProfile(updatedProfile);
+    setLastSavedProfile(JSON.parse(JSON.stringify(updatedProfile)));
+    setConnectionStatus('success');
+    setToast({ message: STRINGS.profile.connected, type: 'success' });
+
+    setTimeout(() => {
+      setShowQrView(false);
+      setConnectionStatus('idle');
+      setScannedCompany(null);
+    }, 1500);
   };
 
   const handleGalleryScan = async (e: ChangeEvent<HTMLInputElement>) => {
@@ -331,7 +296,7 @@ export default function Profile() {
   const [copied, setCopied] = useState(false);
 
   const handleCopyId = () => {
-    const id = profile.employeeId || user?.uid;
+    const id = profile.employeeId || localUserId;
     if (id) {
       navigator.clipboard.writeText(id);
       setCopied(true);
@@ -351,14 +316,13 @@ export default function Profile() {
       setToast({ message: "Please enter your 5-digit Employee ID after 'SRH - '", type: 'error' });
       return;
     }
-    
-    // Final sync before saving
+
     const finalProfile = {
       ...profile,
-      employeeId: profile.employeeId || user?.uid || ""
+      employeeId: profile.employeeId || localUserId || ""
     };
 
-    await StorageService.saveProfile(finalProfile, user?.uid);
+    await StorageService.saveProfile(finalProfile);
     setProfile(finalProfile);
     setLastSavedProfile(JSON.parse(JSON.stringify(finalProfile)));
     setIsEditing(false);
@@ -600,7 +564,7 @@ export default function Profile() {
     const canvas = qrRef.current.querySelector('canvas');
     if (!canvas) return;
 
-    const shareText = `Connect with me on Overtime Master. ID: ${profile.employeeId || user?.uid}`;
+    const shareText = `Connect with me on Overtime Master. ID: ${profile.employeeId || localUserId}`;
     const shareUrl = window.location.href;
 
     try {
@@ -977,7 +941,7 @@ export default function Profile() {
 
                       <div ref={qrRef} className="p-3 bg-white rounded-xl shadow-md border border-gray-100">
                         <QRCodeCanvas
-                          value={user?.uid || ""}
+                          value={profile.employeeId || localUserId}
                           size={180}
                           level="H"
                           includeMargin={false}

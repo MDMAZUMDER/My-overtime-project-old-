@@ -4,7 +4,6 @@ import { useStrings } from "../hooks/useStrings";
 import { Link, useNavigate } from "react-router-dom";
 import { StorageService } from "../services/storage";
 import { Theme } from "../types/app";
-import { useFirebase } from "../components/FirebaseProvider";
 
 import { APP_VERSION } from "../constants/version";
 
@@ -17,7 +16,6 @@ const RiyalIcon = ({ className }: { className?: string }) => (
 export default function Settings() {
   const STRINGS = useStrings();
   const navigate = useNavigate();
-  const { profile } = useFirebase();
   const [settings, setSettings] = useState(StorageService.getSettings());
 
   const toggleTheme = () => {

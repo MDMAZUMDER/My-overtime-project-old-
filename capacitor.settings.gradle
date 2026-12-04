@@ -20,8 +20,8 @@ project(':capacitor-local-notifications').projectDir = new File('node_modules/@c
 include ':capacitor-share'
 project(':capacitor-share').projectDir = new File('node_modules/@capacitor/share/android')
 
+include ':capgo-capacitor-native-biometric'
+project(':capgo-capacitor-native-biometric').projectDir = new File('node_modules/@capgo/capacitor-native-biometric/android')
+
 include ':capgo-capacitor-updater'
 project(':capgo-capacitor-updater').projectDir = new File('node_modules/@capgo/capacitor-updater/android')
-
-include ':capacitor-native-biometric'
-project(':capacitor-native-biometric').projectDir = new File('node_modules/capacitor-native-biometric/android')

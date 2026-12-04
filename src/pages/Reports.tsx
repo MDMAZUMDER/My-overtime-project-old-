@@ -8,7 +8,6 @@ import { useNavigate, useLocation } from "react-router-dom";
 import { calculateTotalStats, calculateHourlyRate, calculateEntryEarnings, getEffectiveEntryRate, formatDuration } from "../lib/calculations";
 import { PDFService } from "../services/pdf";
 import { Tooltip } from "../components/ui/Tooltip";
-import { useFirebase } from "../components/FirebaseProvider";
 
 export default function Reports() {
   const STRINGS = useStrings();
@@ -21,7 +20,6 @@ export default function Reports() {
   const [deleteTarget, setDeleteTarget] = useState<{ entryId: string; historyId?: string } | null>(null);
   const [isExporting, setIsExporting] = useState(false);
   const [showCloseConfirm, setShowCloseConfirm] = useState(false);
-  const { user, profile } = useFirebase();
   const settings = StorageService.getSettings();
 
   useEffect(() => {
@@ -114,13 +112,10 @@ export default function Reports() {
       if (deleteTarget.historyId) {
         await StorageService.deleteEntryFromHistory(
           deleteTarget.historyId,
-          deleteTarget.entryId,
-          user?.uid,
-          user?.email,
-          profile?.fullName
+          deleteTarget.entryId
         );
       } else {
-        await StorageService.deleteEntry(deleteTarget.entryId, user?.uid);
+        await StorageService.deleteEntry(deleteTarget.entryId);
       }
       setDeleteTarget(null);
     }
@@ -129,11 +124,7 @@ export default function Reports() {
   const handleCloseCalculation = async () => {
     const closed = StorageService.closeCalculation(
       overallStats.totalHours,
-      overallStats.totalEarnings,
-      user?.uid,
-      user?.email,
-      profile?.fullName,
-      profile?.companyId
+      overallStats.totalEarnings
     );
 
     setShowCloseConfirm(false);
