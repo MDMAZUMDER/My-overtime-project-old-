@@ -1,10 +1,10 @@
 <div align="center">
 
-# ⏱️ My Overtime
+# My Overtime
 
-**সময়ের নিখুঁত হিসাব, স্বচ্ছ আয়ের নিশ্চয়তা**
+**Accurate time tracking and transparent earnings calculation**
 
-ওভারটাইম ট্র্যাকিং, স্বয়ংক্রিয় ১.৫x বেতন গণনা, স্মার্ট PDF রিপোর্ট এবং অফলাইন-ফার্স্ট ক্লাউড সিঙ্ক — সবকিছু এক অ্যাপে।
+Track overtime hours and minutes, calculate salary-based pay, export clean PDF reports, and sync seamlessly with offline-first cloud storage.
 
 ![Version](https://img.shields.io/badge/Version-1.3.3-6366f1?style=for-the-badge)
 ![Platform](https://img.shields.io/badge/Platform-Web%20%7C%20Android-10b981?style=for-the-badge)
@@ -16,58 +16,58 @@
 
 ---
 
-## ✨ মূল ফিচারসমূহ
+## Key Features
 
-- **⏱️ ঘণ্টা ও মিনিট ট্র্যাকিং:** সহজে কাজের ঘণ্টা ও মিনিট যোগ, এডিট এবং সাপ্তাহিক/মাসিক গ্রাফে বিশ্লেষণ।
-- **💰 স্বয়ংক্রিয় ১.৫x হিসাব:** মূল বেতন অনুযায়ী সঠিক আওয়ারলি রেট নির্ধারণ ও হিস্টোরিক্যাল রেট সংরক্ষণ।
-- **📡 অফলাইন-ফার্স্ট সিঙ্ক:** ইন্টারনেট ছাড়াই ডেটা নিরাপদে সেভ থাকে; অনলাইন হলেই স্বয়ংক্রিয়ভাবে ক্লাউডে সিঙ্ক হয়।
-- **📄 স্মার্ট PDF রিপোর্ট:** এক ক্লিকে পরিচ্ছন্ন PDF রিপোর্ট ডাউনলোড ও শেয়ার করার সুবিধা।
-- **🔐 নিরাপত্তা ও প্রোফাইল:** বায়োমেট্রিক/PIN অ্যাপ লক, QR প্রোফাইল কার্ড এবং JSON ব্যাকআপ-রিস্টোর।
-- **🌍 ৪টি ভাষা ও থিম:** বাংলা, English, العربية এবং اردو সাপোর্টসহ Light/Dark মোড।
+- **Hours & Minutes Tracking:** Log, edit, and review daily overtime with weekly and monthly analytics charts.
+- **Automatic Overtime Calculation:** Computes hourly overtime rates from your basic salary while preserving historical rates for saved entries.
+- **Offline-First Cloud Sync:** Saves entries locally right away and automatically syncs pending changes to Firebase when connected.
+- **PDF Reports:** Generate, download, and share clean overtime summary reports in one tap.
+- **Security & Profile:** App lock with biometric/PIN support, QR profile card, and JSON backup/restore.
+- **Multi-Language & Theme:** Supports English, Bengali, Arabic, and Urdu with Light, Dark, and System themes.
 
 ---
 
-## 🛠️ প্রযুক্তি (Tech Stack)
+## Tech Stack
 
-| ক্ষেত্র | ব্যবহৃত প্রযুক্তি |
+| Layer | Technologies |
 | :--- | :--- |
-| **ফ্রন্টএন্ড** | React 19, TypeScript, Tailwind CSS v4, Vite |
-| **মোবাইল অ্যাপ** | Capacitor 6 (Android), Native Biometric, Local Notifications |
-| **ক্লাউড ও ডেটা** | Firebase Authentication, Cloud Firestore, Offline Queue Sync |
-| **রিপোর্ট ও চার্ট** | jsPDF, jsPDF-AutoTable, Recharts |
+| **Frontend** | React 19, TypeScript, Tailwind CSS v4, Vite |
+| **Mobile** | Capacitor 6 (Android), Native Biometric, Local Notifications |
+| **Backend & Sync** | Firebase Authentication, Cloud Firestore, Offline Sync Queue |
+| **Reports & Charts** | jsPDF, jsPDF-AutoTable, Recharts |
 
 ---
 
-## 🚀 লোকাল সেটআপ ও রান
+## Local Setup
 
 ```bash
-# ১. ডিপেন্ডেন্সি ইনস্টল
+# 1. Install dependencies
 npm ci
 
-# ২. ডেভেলপমেন্ট সার্ভার চালু
+# 2. Start development server
 npm run dev
 
-# ৩. প্রোডাকশন বিল্ড ও টাইপ চেক
+# 3. Type check and production build
 npm run lint && npm run build
 
-# ৪. অ্যান্ড্রয়েড প্রোজেক্ট সিঙ্ক
+# 4. Sync Android project
 npx cap sync android
 ```
 
 ---
 
-## ⚙️ অটোমেটেড বিল্ড (GitHub Actions)
+## Automated Builds (GitHub Actions)
 
-`main` ব্রাঞ্চে কোড পুশ করলেই স্বয়ংক্রিয়ভাবে:
-1. **Debug & Release APK** বিল্ড হয়ে GitHub Artifacts-এ যুক্ত হয়।
-2. **Firebase Hosting** ও **OTA Update** বান্ডেল ডিপ্লয় হয়।
+Pushing to the `main` branch automatically:
+1. Builds **Debug and Release APKs** and uploads them as GitHub Actions artifacts.
+2. Deploys the web bundle and OTA update package to **Firebase Hosting**.
 
-> **প্রয়োজনীয় GitHub Secrets:** `FIREBASE_SERVICE_ACCOUNT_MY_OVERTIME_APP` এবং ঐচ্ছিকভাবে `GOOGLE_SERVICES_JSON` ও রিলিজ সাইনিং কীসমূহ (`ANDROID_KEYSTORE_*`)।
+> **Required GitHub Secrets:** `FIREBASE_SERVICE_ACCOUNT_MY_OVERTIME_APP`, and optionally `GOOGLE_SERVICES_JSON` and release signing keys (`ANDROID_KEYSTORE_*`).
 
 ---
 
 <div align="center">
 
-**My Overtime** • তৈরি করা হয়েছে নির্ভুল সময় ও শ্রমের মূল্যায়নের জন্য ❤️
+**My Overtime** — Built for reliable time and earnings tracking
 
 </div>
