@@ -64,43 +64,205 @@ jobs:
           npx cap ls
           npx cap sync android
 
-      # 10. Build Debug APK (default Android debug signing)
-      - name: Build Debug APK
+      # 10. Validate Permanent Signing Secrets & Decode Keystore
+      - name: Configure Permanent Release Keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          gradle clean assembleDebug --no-daemon --stacktrace
+          set -euo pipefail
+          for var in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [ -z "${!var:-}" ]; then
+              echo "Error: Required GitHub Secret $var is not configured."
+              echo "Configure ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, and ANDROID_KEY_PASSWORD in Repository Secrets."
+              exit 1
+            fi
+          done
 
-      # 11. Verify Debug APK & Prepare Direct Release Asset (.apk)
-      - name: Verify Debug APK and Prepare Release Asset
+          KEYSTORE_FILE="$(pwd)/app/release-keystore.jks"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$KEYSTORE_FILE"
+
+          if [ ! -s "$KEYSTORE_FILE" ]; then
+            echo "Error: Decoded keystore file is empty."
+            exit 1
+          fi
+
+          keytool -list \
+            -keystore "$KEYSTORE_FILE" \
+            -storepass "$ANDROID_KEYSTORE_PASSWORD" \
+            -alias "$ANDROID_KEY_ALIAS" >/dev/null
+
+          echo "ANDROID_KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
+          echo "Verified permanent keystore and alias."
+
+      # 11. Compute Monotonic versionCode & Inspect Previous Release Certificate
+      - name: Compute Version and Inspect Previous Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          DEBUG_APK="app/build/outputs/apk/debug/overtime.apk"
-          if [ ! -s "$DEBUG_APK" ]; then
-            echo "Error: Debug APK was not generated at $DEBUG_APK"
+          set -euo pipefail
+          AAPT2="${ANDROID_HOME}/build-tools/36.0.0/aapt2"
+          APKSIGNER="${ANDROID_HOME}/build-tools/36.0.0/apksigner"
+
+          PREV_VERSION_CODE=1
+          PREV_SIGNER_DN=""
+          PREV_CERT_SHA256=""
+
+          rm -f /tmp/prev-overtime.apk
+          if gh release download latest -p overtime.apk -O /tmp/prev-overtime.apk >/dev/null 2>&1 && [ -s /tmp/prev-overtime.apk ]; then
+            BADGING=$("$AAPT2" dump badging /tmp/prev-overtime.apk 2>/dev/null || true)
+            PKG_LINE=$(printf '%s\n' "$BADGING" | awk 'NR==1')
+            EXTRACTED_VC=$(printf '%s\n' "$PKG_LINE" | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p")
+            if [ -n "$EXTRACTED_VC" ]; then
+              PREV_VERSION_CODE="$EXTRACTED_VC"
+            fi
+
+            CERT_INFO=$("$APKSIGNER" verify --print-certs /tmp/prev-overtime.apk 2>/dev/null || true)
+            PREV_SIGNER_DN=$(printf '%s\n' "$CERT_INFO" | sed -n 's/^Signer #1 certificate DN: //p' | head -n 1)
+            PREV_CERT_SHA256=$(printf '%s\n' "$CERT_INFO" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -n 1 | tr '[:upper:]' '[:lower:]' | tr -d ': ')
+            rm -f /tmp/prev-overtime.apk
+          fi
+
+          BASE_VERSION=$(node -p "require('./package.json').version")
+          RUN_NUM="${GITHUB_RUN_NUMBER:-1}"
+          CANDIDATE_FROM_PREV=$((PREV_VERSION_CODE + 1))
+          NEXT_VERSION_CODE="$CANDIDATE_FROM_PREV"
+          if [ "$RUN_NUM" -gt "$NEXT_VERSION_CODE" ]; then
+            NEXT_VERSION_CODE="$RUN_NUM"
+          fi
+          if [ "$NEXT_VERSION_CODE" -lt 2 ]; then
+            NEXT_VERSION_CODE=2
+          fi
+
+          NEXT_VERSION_NAME="${BASE_VERSION}.${NEXT_VERSION_CODE}"
+
+          echo "Previous versionCode: $PREV_VERSION_CODE"
+          echo "Next versionCode: $NEXT_VERSION_CODE"
+          echo "Next versionName: $NEXT_VERSION_NAME"
+
+          {
+            echo "PREV_VERSION_CODE=$PREV_VERSION_CODE"
+            echo "PREV_SIGNER_DN=$PREV_SIGNER_DN"
+            echo "PREV_CERT_SHA256=$PREV_CERT_SHA256"
+            echo "NEXT_VERSION_CODE=$NEXT_VERSION_CODE"
+            echo "NEXT_VERSION_NAME=$NEXT_VERSION_NAME"
+          } >> "$GITHUB_ENV"
+
+      # 12. Build Permanently Signed Release APK
+      - name: Build Signed Release APK
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          gradle clean assembleRelease \
+            -PandroidVersionCode="$NEXT_VERSION_CODE" \
+            -PandroidVersionName="$NEXT_VERSION_NAME" \
+            --no-daemon --stacktrace
+
+      # 13. Verify APK Signature, Certificate Fingerprint, applicationId, and versionCode
+      - name: Verify APK Signature and Metadata
+        env:
+          CONFIGURED_SHA256: ${{ secrets.ANDROID_CERT_SHA256 || vars.ANDROID_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          RELEASE_APK="app/build/outputs/apk/release/overtime.apk"
+          if [ ! -s "$RELEASE_APK" ]; then
+            echo "Error: Signed Release APK was not generated at $RELEASE_APK"
             exit 1
           fi
 
           APKSIGNER="${ANDROID_HOME}/build-tools/36.0.0/apksigner"
-          if [ -x "$APKSIGNER" ]; then
-            "$APKSIGNER" verify --print-certs "$DEBUG_APK"
+          AAPT2="${ANDROID_HOME}/build-tools/36.0.0/aapt2"
+
+          "$APKSIGNER" verify --verbose --print-certs "$RELEASE_APK"
+          CERT_INFO=$("$APKSIGNER" verify --print-certs "$RELEASE_APK")
+
+          ACTUAL_SIGNER_DN=$(printf '%s\n' "$CERT_INFO" | sed -n 's/^Signer #1 certificate DN: //p' | head -n 1)
+          ACTUAL_CERT_SHA256=$(printf '%s\n' "$CERT_INFO" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -n 1 | tr '[:upper:]' '[:lower:]' | tr -d ': ')
+
+          if [ -z "$ACTUAL_CERT_SHA256" ]; then
+            echo "Error: Could not extract SHA-256 certificate fingerprint."
+            exit 1
           fi
+
+          if echo "$ACTUAL_SIGNER_DN" | grep -qi "CN=Android Debug"; then
+            echo "Error: Release APK must never be signed with an Android Debug certificate ($ACTUAL_SIGNER_DN)."
+            exit 1
+          fi
+
+          if [ -n "${CONFIGURED_SHA256:-}" ]; then
+            EXPECTED_NORM=$(printf '%s' "$CONFIGURED_SHA256" | tr '[:upper:]' '[:lower:]' | tr -d ':[:space:]')
+            if [ "$ACTUAL_CERT_SHA256" != "$EXPECTED_NORM" ]; then
+              echo "Error: Certificate SHA-256 mismatch!"
+              echo "Expected (ANDROID_CERT_SHA256): $EXPECTED_NORM"
+              echo "Actual APK SHA-256:             $ACTUAL_CERT_SHA256"
+              exit 1
+            fi
+            echo "Verified APK SHA-256 matches configured ANDROID_CERT_SHA256: $ACTUAL_CERT_SHA256"
+          fi
+
+          if [ -n "${PREV_CERT_SHA256:-}" ] && ! echo "${PREV_SIGNER_DN:-}" | grep -qi "CN=Android Debug"; then
+            if [ "$ACTUAL_CERT_SHA256" != "$PREV_CERT_SHA256" ]; then
+              echo "Error: Certificate SHA-256 changed compared to previous permanent release!"
+              echo "Previous release SHA-256: $PREV_CERT_SHA256"
+              echo "Current build SHA-256:    $ACTUAL_CERT_SHA256"
+              exit 1
+            fi
+            echo "Verified APK SHA-256 matches previous permanent release: $ACTUAL_CERT_SHA256"
+          fi
+
+          BADGING_FULL=$("$AAPT2" dump badging "$RELEASE_APK")
+          BADGING=$(printf '%s\n' "$BADGING_FULL" | awk 'NR==1')
+          echo "Badging: $BADGING"
+
+          ACTUAL_APP_ID=$(printf '%s\n' "$BADGING" | sed -n "s/.*name='\([^']*\)'.*/\1/p")
+          ACTUAL_VC=$(printf '%s\n' "$BADGING" | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p")
+          ACTUAL_VN=$(printf '%s\n' "$BADGING" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")
+
+          if [ "$ACTUAL_APP_ID" != "My.overtime.app" ]; then
+            echo "Error: applicationId mismatch. Expected My.overtime.app, got $ACTUAL_APP_ID"
+            exit 1
+          fi
+
+          if [ -z "$ACTUAL_VC" ] || [ "$ACTUAL_VC" -le "$PREV_VERSION_CODE" ]; then
+            echo "Error: versionCode ($ACTUAL_VC) must be strictly greater than previous versionCode ($PREV_VERSION_CODE)"
+            exit 1
+          fi
+
+          echo "ACTUAL_CERT_SHA256=$ACTUAL_CERT_SHA256" >> "$GITHUB_ENV"
+          echo "ACTUAL_VN=$ACTUAL_VN" >> "$GITHUB_ENV"
+          echo "ACTUAL_VC=$ACTUAL_VC" >> "$GITHUB_ENV"
 
           rm -rf release_assets
           mkdir -p release_assets
-          cp "$DEBUG_APK" release_assets/overtime.apk
+          cp "$RELEASE_APK" release_assets/overtime.apk
           ls -lh release_assets/overtime.apk
 
-      # 12. Publish Raw .apk File Directly to GitHub Releases (latest)
+      # 14. Remove temporary decoded keystore
+      - name: Clean Up Keystore File
+        if: always()
+        run: |
+          rm -f app/release-keystore.jks /tmp/prev-overtime.apk
+
+      # 15. Publish Raw overtime.apk Directly to GitHub Releases (latest)
       - name: Publish APK to GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          VERSION=$(node -p "require('./package.json').version")
-          RELEASE_TITLE="My Overtime v$VERSION"
-          RELEASE_NOTES="Direct Android Debug APK build (v$VERSION). Download \`overtime.apk\` directly from the release assets below."
+          set -euo pipefail
+          RELEASE_TITLE="My Overtime v$ACTUAL_VN"
+          RELEASE_NOTES=$(printf "Direct Android APK release (v%s, versionCode %s).\n\n- **File:** \`overtime.apk\`\n- **Application ID:** \`My.overtime.app\`\n- **Signing Certificate SHA-256:** \`%s\`\n" "$ACTUAL_VN" "$ACTUAL_VC" "$ACTUAL_CERT_SHA256")
 
           git tag -f latest "${{ github.sha }}"
           git push origin refs/tags/latest --force
 
           if gh release view latest >/dev/null 2>&1; then
+            for old_asset in My-Overtime.apk overtime-debug.apk overtime-release.apk; do
+              gh release delete-asset latest "$old_asset" -y >/dev/null 2>&1 || true
+            done
             gh release upload latest release_assets/overtime.apk --clobber
             gh release edit latest \
               --title "$RELEASE_TITLE" \
@@ -114,12 +276,14 @@ jobs:
               --latest
           fi
 
-      # 13. Verify Published Release Asset URL
+      # 16. Verify Published Release Asset URL
       - name: Verify GitHub Release APK Asset
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          set -euo pipefail
           gh release view latest --json assets --jq '.assets[] | {name, size, url}'
           APK_URL="https://github.com/${{ github.repository }}/releases/latest/download/overtime.apk"
           echo "Verifying direct APK URL: $APK_URL"
-          curl -fsSIL "$APK_URL" | head -n 20
+          HEADERS=$(curl -fsSIL "$APK_URL")
+          printf '%s\n' "$HEADERS" | grep -iE "^(HTTP/|content-type:|content-length:|content-disposition:)" || true

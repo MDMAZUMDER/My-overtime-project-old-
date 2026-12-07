@@ -6,7 +6,7 @@
 
 Track overtime hours and minutes, calculate salary-based pay, and export clean PDF reports completely offline with local storage.
 
-![Version](https://img.shields.io/badge/Version-1.3.3-6366f1?style=for-the-badge)
+![Version](https://img.shields.io/badge/Version-1.3.4-6366f1?style=for-the-badge)
 ![Platform](https://img.shields.io/badge/Platform-Android-10b981?style=for-the-badge)
 ![React](https://img.shields.io/badge/React-19-0ea5e9?style=for-the-badge&logo=react&logoColor=white)
 ![Capacitor](https://img.shields.io/badge/Capacitor-6-119eff?style=for-the-badge&logo=capacitor&logoColor=white)
@@ -21,7 +21,7 @@ Track overtime hours and minutes, calculate salary-based pay, and export clean P
 
 ## Download
 
-- **Direct Android Debug APK:** [Download overtime.apk](https://github.com/MDMAZUMDER/My-overtime-project-old-/releases/latest/download/overtime.apk) (direct `.apk` asset from the [Latest Release](https://github.com/MDMAZUMDER/My-overtime-project-old-/releases/latest)). Open the downloaded `.apk` file on your Android device to install.
+- **Direct Android APK:** [Download overtime.apk](https://github.com/MDMAZUMDER/My-overtime-project-old-/releases/latest/download/overtime.apk) (direct `.apk` asset from the [Latest Release](https://github.com/MDMAZUMDER/My-overtime-project-old-/releases/latest)). Open the downloaded `.apk` file on your Android device to install.
 
 ---
 
