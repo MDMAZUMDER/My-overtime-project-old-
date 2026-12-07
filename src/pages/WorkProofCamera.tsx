@@ -1,13 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { PointerEvent as ReactPointerEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Capacitor } from "@capacitor/core";
+import { Capacitor, registerPlugin } from "@capacitor/core";
 import {
   AlertCircle,
   ArrowLeft,
   Camera,
   Check,
   ExternalLink,
-  Loader2,
   MapPin,
   RefreshCw,
   RotateCcw,
@@ -19,6 +18,7 @@ import { StorageService } from "../services/storage";
 import {
   buildWorkProofLocation,
   formatSaudiDateTime,
+  getExistingAppLogoDataUrl,
   renderWorkProofWatermark,
   WorkProofLocation,
 } from "../lib/workProofWatermark";
@@ -28,6 +28,8 @@ import {
   captureViaNativeRearCameraOnly,
   ensureCameraPermission,
   startInAppCameraStream,
+  startWatermarkedVideoSession,
+  VideoRecorderSession,
   watchDeviceLocation,
 } from "../services/workProofMedia";
 import { WorkProofStorage } from "../services/workProofStorage";
@@ -35,16 +37,41 @@ import { cn } from "../lib/utils";
 
 type CameraViewMode = "camera" | "preview";
 
-interface DraftCapture {
-  originalBlob: Blob;
-  watermarkedBlob: Blob;
-  originalUrl: string;
-  watermarkedUrl: string;
-  capturedAt: Date;
-  saudiDateTime: string;
-  location: WorkProofLocation;
-  width: number;
-  height: number;
+interface VolumeShutterPlugin {
+  setEnabled(options: { enabled: boolean }): Promise<void>;
+}
+
+const VolumeShutter = registerPlugin<VolumeShutterPlugin>("VolumeShutter");
+
+type DraftCapture =
+  | {
+      kind: "photo";
+      originalBlob: Blob;
+      watermarkedBlob: Blob;
+      originalUrl: string;
+      watermarkedUrl: string;
+      capturedAt: Date;
+      saudiDateTime: string;
+      location: WorkProofLocation;
+      width: number;
+      height: number;
+    }
+  | {
+      kind: "video";
+      videoBlob: Blob;
+      videoUrl: string;
+      mimeType: string;
+      capturedAt: Date;
+      saudiDateTime: string;
+      location: WorkProofLocation;
+      width: number;
+      height: number;
+    };
+
+function formatRecordingTimer(totalSeconds: number): string {
+  const mins = Math.floor(totalSeconds / 60);
+  const secs = totalSeconds % 60;
+  return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
 }
 
 export default function WorkProofCamera() {
@@ -52,6 +79,7 @@ export default function WorkProofCamera() {
   const wpStrings = STRINGS.workProof;
   const navigate = useNavigate();
   const settings = useMemo(() => StorageService.getSettings(), []);
+  const logoDataUrl = useMemo(() => getExistingAppLogoDataUrl(), []);
 
   const [mode, setMode] = useState<CameraViewMode>("camera");
 
@@ -64,6 +92,14 @@ export default function WorkProofCamera() {
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [permissionDenied, setPermissionDenied] = useState(false);
   const [isCapturing, setIsCapturing] = useState(false);
+
+  // Hold-to-record video state
+  const [isRecording, setIsRecording] = useState(false);
+  const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const isRecordingRef = useRef(false);
+  const pressActiveRef = useRef(false);
+  const holdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const recorderSessionRef = useRef<VideoRecorderSession | null>(null);
 
   // Live HUD state (Saudi Time & GPS)
   const [liveClock, setLiveClock] = useState(() =>
@@ -105,15 +141,35 @@ export default function WorkProofCamera() {
   const clearDraft = useCallback(() => {
     setDraft((prev) => {
       if (prev) {
-        URL.revokeObjectURL(prev.originalUrl);
-        URL.revokeObjectURL(prev.watermarkedUrl);
+        if (prev.kind === "photo") {
+          URL.revokeObjectURL(prev.originalUrl);
+          URL.revokeObjectURL(prev.watermarkedUrl);
+        } else {
+          URL.revokeObjectURL(prev.videoUrl);
+        }
       }
       return null;
     });
     setPreviewVariant("watermarked");
   }, []);
 
+  const cancelActiveRecording = useCallback(() => {
+    if (holdTimerRef.current) {
+      clearTimeout(holdTimerRef.current);
+      holdTimerRef.current = null;
+    }
+    pressActiveRef.current = false;
+    isRecordingRef.current = false;
+    setIsRecording(false);
+    setRecordingSeconds(0);
+    if (recorderSessionRef.current) {
+      recorderSessionRef.current.cancel();
+      recorderSessionRef.current = null;
+    }
+  }, []);
+
   const closeCameraView = useCallback(() => {
+    cancelActiveRecording();
     stopCameraStream();
     clearDraft();
     if (typeof window !== "undefined" && window.history.state?.idx > 0) {
@@ -121,20 +177,25 @@ export default function WorkProofCamera() {
     } else {
       navigate("/");
     }
-  }, [clearDraft, navigate, stopCameraStream]);
+  }, [cancelActiveRecording, clearDraft, navigate, stopCameraStream]);
 
   useEffect(() => {
     return () => {
+      cancelActiveRecording();
       stopCameraStream();
       setDraft((prev) => {
         if (prev) {
-          URL.revokeObjectURL(prev.originalUrl);
-          URL.revokeObjectURL(prev.watermarkedUrl);
+          if (prev.kind === "photo") {
+            URL.revokeObjectURL(prev.originalUrl);
+            URL.revokeObjectURL(prev.watermarkedUrl);
+          } else {
+            URL.revokeObjectURL(prev.videoUrl);
+          }
         }
         return null;
       });
     };
-  }, [stopCameraStream]);
+  }, [cancelActiveRecording, stopCameraStream]);
 
   const applyLiveLocation = useCallback((loc: WorkProofLocation) => {
     setLiveLocation(loc);
@@ -165,6 +226,19 @@ export default function WorkProofCamera() {
     };
   }, [applyLiveLocation, mode, settings.timeFormat.use24h]);
 
+  // Recording elapsed seconds timer
+  useEffect(() => {
+    if (!isRecording) {
+      setRecordingSeconds(0);
+      return;
+    }
+    const start = Date.now();
+    const timer = setInterval(() => {
+      setRecordingSeconds(Math.floor((Date.now() - start) / 1000));
+    }, 250);
+    return () => clearInterval(timer);
+  }, [isRecording]);
+
   const refreshLiveGps = useCallback(async () => {
     setGpsStatus("locating");
     const loc = await captureAccurateDeviceLocation();
@@ -177,6 +251,7 @@ export default function WorkProofCamera() {
 
   const openLiveCamera = useCallback(
     async (requestedFacing: "environment" | "user" = "environment") => {
+      cancelActiveRecording();
       clearDraft();
       stopCameraStream();
       setMode("camera");
@@ -196,7 +271,23 @@ export default function WorkProofCamera() {
           return;
         }
 
-        const result = await startInAppCameraStream(requestedFacing);
+        const result = await startInAppCameraStream(
+          requestedFacing,
+          ({ canSwitchCamera: canSwitch, replacementStream }) => {
+            setCanSwitchCamera(canSwitch);
+            if (replacementStream) {
+              if (streamRef.current && streamRef.current !== replacementStream) {
+                streamRef.current.getTracks().forEach((t) => t.stop());
+              }
+              streamRef.current = replacementStream;
+              if (videoRef.current) {
+                videoRef.current.srcObject = replacementStream;
+                videoRef.current.play().catch(() => {});
+              }
+            }
+          }
+        );
+
         streamRef.current = result.stream;
         setCanSwitchCamera(result.canSwitchCamera);
         setFacingMode(requestedFacing);
@@ -217,6 +308,7 @@ export default function WorkProofCamera() {
       }
     },
     [
+      cancelActiveRecording,
       clearDraft,
       stopCameraStream,
       wpStrings.cameraPermissionDenied,
@@ -269,6 +361,7 @@ export default function WorkProofCamera() {
       const watermarkedUrl = URL.createObjectURL(rendered.watermarkedBlob);
 
       setDraft({
+        kind: "photo",
         originalBlob,
         watermarkedBlob: rendered.watermarkedBlob,
         originalUrl,
@@ -285,8 +378,8 @@ export default function WorkProofCamera() {
     [settings, stopCameraStream]
   );
 
-  const handleCapture = async () => {
-    if (!videoRef.current || !streamRef.current || isCapturing) return;
+  const handleCapture = useCallback(async () => {
+    if (!videoRef.current || !streamRef.current || isCapturing || isRecordingRef.current) return;
     setIsCapturing(true);
     try {
       const rawBlob = await captureLiveCameraBlob(videoRef.current, streamRef.current);
@@ -297,7 +390,163 @@ export default function WorkProofCamera() {
     } finally {
       setIsCapturing(false);
     }
+  }, [isCapturing, processCapturedRawBlob, showToast]);
+
+  const startVideoRecording = useCallback(() => {
+    if (!videoRef.current || !streamRef.current || isRecordingRef.current || isCapturing) return;
+    try {
+      const session = startWatermarkedVideoSession(videoRef.current, streamRef.current, {
+        getLocation: () => liveLocationRef.current,
+        use24h: settings.timeFormat.use24h,
+      });
+      recorderSessionRef.current = session;
+      isRecordingRef.current = true;
+      setIsRecording(true);
+    } catch (err) {
+      console.error("Failed to start video recording:", err);
+      isRecordingRef.current = false;
+      setIsRecording(false);
+      showToast("Video recording is not supported on this device.", "error");
+    }
+  }, [isCapturing, settings.timeFormat.use24h, showToast]);
+
+  const stopVideoRecording = useCallback(async () => {
+    const session = recorderSessionRef.current;
+    recorderSessionRef.current = null;
+    isRecordingRef.current = false;
+    setIsRecording(false);
+
+    if (!session) return;
+
+    try {
+      const result = await session.stop();
+      if (!result.blob || result.blob.size === 0) {
+        return;
+      }
+
+      const capturedAt = new Date();
+      const saudiDateTime = formatSaudiDateTime(capturedAt, settings.timeFormat.use24h);
+      const loc = liveLocationRef.current.available
+        ? liveLocationRef.current
+        : buildWorkProofLocation(null, null, null);
+
+      stopCameraStream();
+
+      const videoUrl = URL.createObjectURL(result.blob);
+      setDraft({
+        kind: "video",
+        videoBlob: result.blob,
+        videoUrl,
+        mimeType: result.mimeType,
+        capturedAt,
+        saudiDateTime,
+        location: loc,
+        width: result.width,
+        height: result.height,
+      });
+      setMode("preview");
+    } catch (err) {
+      console.error("Failed to finish video recording:", err);
+      showToast("Failed to save recorded video.", "error");
+    }
+  }, [settings.timeFormat.use24h, showToast, stopCameraStream]);
+
+  const finishShutterPress = useCallback(() => {
+    if (holdTimerRef.current) {
+      clearTimeout(holdTimerRef.current);
+      holdTimerRef.current = null;
+    }
+    if (!pressActiveRef.current) return;
+    pressActiveRef.current = false;
+
+    if (isRecordingRef.current) {
+      void stopVideoRecording();
+    } else {
+      void handleCapture();
+    }
+  }, [handleCapture, stopVideoRecording]);
+
+  const handleShutterPointerDown = (e: ReactPointerEvent<HTMLButtonElement>) => {
+    if (e.button !== undefined && e.button !== 0) return;
+    if (!cameraReady || Boolean(cameraError) || isCapturing || isRecordingRef.current) return;
+
+    e.preventDefault();
+    pressActiveRef.current = true;
+    holdTimerRef.current = setTimeout(() => {
+      holdTimerRef.current = null;
+      if (pressActiveRef.current) {
+        startVideoRecording();
+      }
+    }, 280);
   };
+
+  useEffect(() => {
+    const onGlobalRelease = () => {
+      if (pressActiveRef.current) {
+        finishShutterPress();
+      }
+    };
+    window.addEventListener("pointerup", onGlobalRelease);
+    window.addEventListener("pointercancel", onGlobalRelease);
+    return () => {
+      window.removeEventListener("pointerup", onGlobalRelease);
+      window.removeEventListener("pointercancel", onGlobalRelease);
+    };
+  }, [finishShutterPress]);
+
+  const handleCaptureRef = useRef(handleCapture);
+  useEffect(() => {
+    handleCaptureRef.current = handleCapture;
+  }, [handleCapture]);
+
+  // Hardware Volume Up / Volume Down shutter support while camera is open
+  useEffect(() => {
+    const isCameraActive = mode === "camera" && !cameraError;
+
+    const syncNativeVolumeShutter = (enabled: boolean) => {
+      if (Capacitor.isNativePlatform()) {
+        VolumeShutter.setEnabled({ enabled }).catch(() => {});
+      }
+    };
+
+    syncNativeVolumeShutter(isCameraActive);
+    if (!isCameraActive) return;
+
+    const onVolumeShutter = () => {
+      if (!isRecordingRef.current) {
+        void handleCaptureRef.current();
+      }
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (
+        e.key === "AudioVolumeUp" ||
+        e.key === "AudioVolumeDown" ||
+        e.key === "VolumeUp" ||
+        e.key === "VolumeDown"
+      ) {
+        e.preventDefault();
+        if (!isRecordingRef.current) {
+          void handleCaptureRef.current();
+        }
+      }
+    };
+
+    const onVisibilityChange = () => {
+      syncNativeVolumeShutter(document.visibilityState === "visible");
+    };
+
+    window.addEventListener("volumeShutterPress", onVolumeShutter);
+    window.addEventListener("keydown", onKeyDown);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+
+    return () => {
+      syncNativeVolumeShutter(false);
+      window.removeEventListener("volumeShutterPress", onVolumeShutter);
+      window.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, [mode, cameraError]);
 
   const handleNativeCameraFallback = async () => {
     if (isCapturing) return;
@@ -323,9 +572,15 @@ export default function WorkProofCamera() {
     if (!draft || isSaving) return;
     setIsSaving(true);
     try {
-      const res = await WorkProofStorage.saveToGallery(draft.watermarkedBlob, {
-        capturedAt: draft.capturedAt,
-      });
+      const res =
+        draft.kind === "photo"
+          ? await WorkProofStorage.saveToGallery(draft.watermarkedBlob, {
+              capturedAt: draft.capturedAt,
+            })
+          : await WorkProofStorage.saveVideoToGallery(draft.videoBlob, {
+              capturedAt: draft.capturedAt,
+              mimeType: draft.mimeType,
+            });
       clearDraft();
       showToast(
         res.target === "gallery" ? wpStrings.savedToGallery : wpStrings.savedToDownloads,
@@ -333,7 +588,7 @@ export default function WorkProofCamera() {
       );
       void openLiveCamera(facingMode);
     } catch (err) {
-      console.error("Failed to save photo to gallery:", err);
+      console.error("Failed to save media to gallery:", err);
       showToast(wpStrings.saveFailed, "error");
     } finally {
       setIsSaving(false);
@@ -341,12 +596,9 @@ export default function WorkProofCamera() {
   };
 
   // ==========================
-  // MODE: POST-CAPTURE PREVIEW (RETAKE / SAVE TO GALLERY)
+  // MODE: POST-CAPTURE PREVIEW (PHOTO OR VIDEO)
   // ==========================
   if (mode === "preview" && draft) {
-    const activeUrl =
-      previewVariant === "watermarked" ? draft.watermarkedUrl : draft.originalUrl;
-
     return (
       <div className="space-y-5 pb-24">
         <header className="flex items-center justify-between gap-3">
@@ -361,40 +613,53 @@ export default function WorkProofCamera() {
             <h1 className="text-xl font-bold text-on-surface">{wpStrings.title}</h1>
           </div>
 
-          <div className="flex items-center bg-surface-variant/60 p-1 rounded-xl">
-            <button
-              type="button"
-              onClick={() => setPreviewVariant("watermarked")}
-              className={cn(
-                "px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap",
-                previewVariant === "watermarked"
-                  ? "bg-surface text-on-surface shadow-sm"
-                  : "text-on-surface-variant"
-              )}
-            >
-              {wpStrings.viewWatermarked}
-            </button>
-            <button
-              type="button"
-              onClick={() => setPreviewVariant("original")}
-              className={cn(
-                "px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap",
-                previewVariant === "original"
-                  ? "bg-surface text-on-surface shadow-sm"
-                  : "text-on-surface-variant"
-              )}
-            >
-              {wpStrings.viewOriginal}
-            </button>
-          </div>
+          {draft.kind === "photo" && (
+            <div className="flex items-center bg-surface-variant/60 p-1 rounded-xl">
+              <button
+                type="button"
+                onClick={() => setPreviewVariant("watermarked")}
+                className={cn(
+                  "px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap",
+                  previewVariant === "watermarked"
+                    ? "bg-surface text-on-surface shadow-sm"
+                    : "text-on-surface-variant"
+                )}
+              >
+                {wpStrings.viewWatermarked}
+              </button>
+              <button
+                type="button"
+                onClick={() => setPreviewVariant("original")}
+                className={cn(
+                  "px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap",
+                  previewVariant === "original"
+                    ? "bg-surface text-on-surface shadow-sm"
+                    : "text-on-surface-variant"
+                )}
+              >
+                {wpStrings.viewOriginal}
+              </button>
+            </div>
+          )}
         </header>
 
         <div className="rounded-3xl overflow-hidden bg-black border border-outline/10 shadow-sm">
-          <img
-            src={activeUrl}
-            alt="Photo preview"
-            className="w-full max-h-[60vh] object-contain mx-auto"
-          />
+          {draft.kind === "photo" ? (
+            <img
+              src={previewVariant === "watermarked" ? draft.watermarkedUrl : draft.originalUrl}
+              alt="Photo preview"
+              className="w-full max-h-[60vh] object-contain mx-auto"
+            />
+          ) : (
+            <video
+              src={draft.videoUrl}
+              controls
+              playsInline
+              autoPlay
+              loop
+              className="w-full max-h-[60vh] object-contain mx-auto"
+            />
+          )}
         </div>
 
         {/* Unboxed Capture Metadata */}
@@ -406,7 +671,7 @@ export default function WorkProofCamera() {
             <MapPin className="w-3.5 h-3.5 text-primary shrink-0" />
             <span>
               {draft.location.available
-                ? `${draft.location.displayText}${draft.location.accuracyMeters !== null ? ` · ±${draft.location.accuracyMeters}m` : ""}`
+                ? draft.location.displayText
                 : wpStrings.locationUnavailable}
             </span>
             <span aria-hidden="true">·</span>
@@ -447,11 +712,7 @@ export default function WorkProofCamera() {
             disabled={isSaving}
             className="min-h-[48px] py-3.5 px-4 rounded-2xl font-bold text-sm flex items-center justify-center gap-2 active:scale-95 transition-all bg-primary text-on-primary shadow-lg shadow-primary/20 disabled:opacity-50"
           >
-            {isSaving ? (
-              <Loader2 className="w-4 h-4 animate-spin" />
-            ) : (
-              <Check className="w-4 h-4" />
-            )}
+            <Check className="w-4 h-4" />
             <span className="whitespace-nowrap">
               {isSaving ? wpStrings.saving : wpStrings.savePhoto}
             </span>
@@ -490,27 +751,16 @@ export default function WorkProofCamera() {
           <X className="w-6 h-6" />
         </button>
 
-        <div className="text-right text-xs leading-tight drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">
-          <p className="font-semibold tabular-nums">{liveClock}</p>
-          <button
-            type="button"
-            onClick={() => refreshLiveGps()}
-            className="text-[11px] opacity-90 hover:opacity-100 active:scale-95 transition-all inline-flex items-center gap-1"
-          >
-            <span>
-              {gpsStatus === "locating"
-                ? wpStrings.gpsLocating
-                : liveLocation.available
-                  ? `${liveLocation.displayText}${liveLocation.accuracyMeters !== null ? ` · ±${liveLocation.accuracyMeters}m` : ""}`
-                  : wpStrings.locationUnavailable}
-            </span>
-            {gpsStatus === "unavailable" && (
-              <RefreshCw className="w-3 h-3 inline shrink-0" />
-            )}
-          </button>
-        </div>
+        {isRecording ? (
+          <div className="flex items-center gap-2 px-3 py-1 rounded-full bg-red-600/90 text-white text-xs font-bold tabular-nums shadow-md">
+            <span className="w-2 h-2 rounded-full bg-white animate-pulse" />
+            <span>REC {formatRecordingTimer(recordingSeconds)}</span>
+          </div>
+        ) : (
+          <div />
+        )}
 
-        {canSwitchCamera ? (
+        {canSwitchCamera && !isRecording ? (
           <button
             type="button"
             onClick={() =>
@@ -554,13 +804,43 @@ export default function WorkProofCamera() {
             </div>
           </div>
         ) : (
-          <video
-            ref={videoRef}
-            playsInline
-            autoPlay
-            muted
-            className="w-full h-full object-cover"
-          />
+          <>
+            <video
+              ref={videoRef}
+              playsInline
+              autoPlay
+              muted
+              className="w-full h-full object-cover"
+            />
+            {/* Live Watermark Overlay inside Camera Frame */}
+            <div className="absolute bottom-4 left-4 z-10 flex items-center gap-2.5 max-w-[calc(100%-2rem)] drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)]">
+              <img
+                src={logoDataUrl}
+                alt=""
+                aria-hidden="true"
+                className="w-8 h-8 shrink-0 rounded-lg"
+              />
+              <div className="text-left text-xs leading-snug text-white">
+                <p className="font-semibold tabular-nums">{liveClock}</p>
+                <button
+                  type="button"
+                  onClick={() => refreshLiveGps()}
+                  className="text-[11px] opacity-95 hover:opacity-100 active:scale-95 transition-all inline-flex items-center gap-1"
+                >
+                  <span>
+                    {liveLocation.available
+                      ? liveLocation.displayText
+                      : gpsStatus === "unavailable"
+                        ? wpStrings.locationUnavailable
+                        : ""}
+                  </span>
+                  {gpsStatus === "unavailable" && (
+                    <RefreshCw className="w-3 h-3 inline shrink-0" />
+                  )}
+                </button>
+              </div>
+            </div>
+          </>
         )}
       </div>
 
@@ -570,12 +850,33 @@ export default function WorkProofCamera() {
           <button
             type="button"
             disabled={!cameraReady || Boolean(cameraError) || isCapturing}
-            onClick={handleCapture}
+            onPointerDown={handleShutterPointerDown}
+            onPointerUp={finishShutterPress}
+            onPointerCancel={finishShutterPress}
+            onContextMenu={(e) => e.preventDefault()}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                void handleCapture();
+              }
+            }}
             aria-label={wpStrings.capturePhoto}
-            className="w-20 h-20 rounded-full border-4 border-white flex items-center justify-center active:scale-90 transition-transform disabled:opacity-40"
+            className={cn(
+              "w-20 h-20 rounded-full border-4 flex items-center justify-center transition-all touch-none select-none disabled:opacity-40",
+              isRecording
+                ? "border-red-500 scale-110"
+                : "border-white active:scale-90"
+            )}
           >
-            <div className="w-16 h-16 rounded-full bg-white flex items-center justify-center">
-              <Camera className="w-6 h-6 text-black" />
+            <div
+              className={cn(
+                "flex items-center justify-center transition-all",
+                isRecording
+                  ? "w-8 h-8 rounded-lg bg-red-500"
+                  : "w-16 h-16 rounded-full bg-white"
+              )}
+            >
+              {!isRecording && <Camera className="w-6 h-6 text-black" />}
             </div>
           </button>
         </div>

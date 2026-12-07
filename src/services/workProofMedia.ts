@@ -5,6 +5,9 @@ import {
   LocationErrorReason,
   WorkProofLocation,
   buildWorkProofLocation,
+  computeWatermarkMetrics,
+  formatSaudiDateTime,
+  getExistingAppLogoDataUrl,
 } from "../lib/workProofWatermark";
 
 export type CameraPermissionOutcome = "granted" | "denied" | "unavailable";
@@ -15,16 +18,25 @@ export interface RearCameraStreamResult {
   canSwitchCamera: boolean;
 }
 
+let nativeCameraPermissionCached = false;
+
 /**
  * Ensures runtime camera permission is granted before opening live WebView camera stream.
  */
 export async function ensureCameraPermission(): Promise<CameraPermissionOutcome> {
   if (Capacitor.isNativePlatform()) {
+    if (nativeCameraPermissionCached) return "granted";
     try {
       const current = await Camera.checkPermissions();
-      if (current.camera === "granted") return "granted";
+      if (current.camera === "granted") {
+        nativeCameraPermissionCached = true;
+        return "granted";
+      }
       const requested = await Camera.requestPermissions({ permissions: ["camera"] });
-      if (requested.camera === "granted") return "granted";
+      if (requested.camera === "granted") {
+        nativeCameraPermissionCached = true;
+        return "granted";
+      }
       return "denied";
     } catch (err) {
       console.warn("Native camera permission request failed:", err);
@@ -41,17 +53,15 @@ export async function ensureCameraPermission(): Promise<CameraPermissionOutcome>
 
 /**
  * Opens an in-app live camera stream using the rear camera by default.
- * Never opens gallery or file pickers.
+ * Attaches stream immediately without blocking on enumerateDevices().
  */
 export async function startInAppCameraStream(
-  preferFacing: "environment" | "user" = "environment"
+  preferFacing: "environment" | "user" = "environment",
+  onMetadata?: (info: { canSwitchCamera: boolean; replacementStream?: MediaStream }) => void
 ): Promise<RearCameraStreamResult> {
   if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
     throw new Error("CAMERA_UNSUPPORTED");
   }
-
-  let selectedDeviceId: string | undefined;
-  let canSwitchCamera = false;
 
   try {
     const initialStream = await navigator.mediaDevices.getUserMedia({
@@ -63,49 +73,49 @@ export async function startInAppCameraStream(
       audio: false,
     });
 
-    // Check enumerated video inputs to support optional front/rear switch if multiple lenses exist
+    const currentTrack = initialStream.getVideoTracks()[0];
+    const selectedDeviceId = currentTrack?.getSettings()?.deviceId;
+
     if (navigator.mediaDevices.enumerateDevices) {
-      const devices = await navigator.mediaDevices.enumerateDevices();
-      const videoInputs = devices.filter((d) => d.kind === "videoinput");
-      canSwitchCamera = videoInputs.length > 1;
+      void navigator.mediaDevices
+        .enumerateDevices()
+        .then(async (devices) => {
+          const videoInputs = devices.filter((d) => d.kind === "videoinput");
+          const canSwitch = videoInputs.length > 1;
 
-      const currentTrack = initialStream.getVideoTracks()[0];
-      selectedDeviceId = currentTrack?.getSettings()?.deviceId;
-
-      // On Android devices with multiple lenses, only switch if the active track is explicitly front-facing
-      if (preferFacing === "environment" && videoInputs.length > 1) {
-        const currentFacing = currentTrack?.getSettings()?.facingMode;
-        const currentLabel = currentTrack?.label || "";
-        const isExplicitFront =
-          currentFacing === "user" || /front|user|selfie/i.test(currentLabel);
-        if (isExplicitFront) {
-          const rearDevice = videoInputs.find((d) =>
-            /back|rear|environment/i.test(d.label)
-          );
-          if (rearDevice && rearDevice.deviceId !== selectedDeviceId) {
-            initialStream.getTracks().forEach((t) => t.stop());
-            const rearStream = await navigator.mediaDevices.getUserMedia({
-              video: {
-                deviceId: { exact: rearDevice.deviceId },
-                width: { ideal: 1920 },
-                height: { ideal: 1080 },
-              },
-              audio: false,
-            });
-            return {
-              stream: rearStream,
-              deviceId: rearDevice.deviceId,
-              canSwitchCamera,
-            };
+          if (preferFacing === "environment" && canSwitch) {
+            const currentFacing = currentTrack?.getSettings()?.facingMode;
+            const currentLabel = currentTrack?.label || "";
+            const isExplicitFront =
+              currentFacing === "user" || /front|user|selfie/i.test(currentLabel);
+            if (isExplicitFront) {
+              const rearDevice = videoInputs.find((d) =>
+                /back|rear|environment/i.test(d.label)
+              );
+              if (rearDevice && rearDevice.deviceId !== selectedDeviceId) {
+                const rearStream = await navigator.mediaDevices.getUserMedia({
+                  video: {
+                    deviceId: { exact: rearDevice.deviceId },
+                    width: { ideal: 1920 },
+                    height: { ideal: 1080 },
+                  },
+                  audio: false,
+                });
+                onMetadata?.({ canSwitchCamera: canSwitch, replacementStream: rearStream });
+                return;
+              }
+            }
           }
-        }
-      }
+
+          onMetadata?.({ canSwitchCamera: canSwitch });
+        })
+        .catch(() => {});
     }
 
     return {
       stream: initialStream,
       deviceId: selectedDeviceId,
-      canSwitchCamera,
+      canSwitchCamera: false,
     };
   } catch (err: any) {
     const msg = String(err?.name || err?.message || err || "");
@@ -114,6 +124,7 @@ export async function startInAppCameraStream(
       err?.name === "PermissionDeniedError" ||
       /Permission denied|NotAllowedError/i.test(msg)
     ) {
+      nativeCameraPermissionCached = false;
       throw new Error("CAMERA_PERMISSION_DENIED");
     }
     throw err;
@@ -121,32 +132,12 @@ export async function startInAppCameraStream(
 }
 
 /**
- * Captures a high-quality JPEG Blob directly from the live camera stream.
- * Uses ImageCapture.takePhoto when available for full camera resolution,
- * with instant canvas frame capture fallback.
+ * Captures a crisp JPEG Blob directly from the live camera video frame for zero shutter lag.
  */
 export async function captureLiveCameraBlob(
   videoEl: HTMLVideoElement,
-  stream: MediaStream
+  _stream: MediaStream
 ): Promise<Blob> {
-  const track = stream.getVideoTracks()[0];
-
-  // Try ImageCapture API for full native sensor photo when supported
-  const ImageCaptureCtor = (window as any).ImageCapture;
-  if (track && typeof ImageCaptureCtor === "function") {
-    try {
-      const imageCapture = new ImageCaptureCtor(track);
-      if (typeof imageCapture.takePhoto === "function") {
-        const photoBlob: Blob = await imageCapture.takePhoto();
-        if (photoBlob && photoBlob.size > 0) {
-          return photoBlob;
-        }
-      }
-    } catch (e) {
-      console.warn("ImageCapture.takePhoto fallback to video frame:", e);
-    }
-  }
-
   const width = videoEl.videoWidth || 1280;
   const height = videoEl.videoHeight || 720;
   const canvas = document.createElement("canvas");
@@ -166,9 +157,192 @@ export async function captureLiveCameraBlob(
         else reject(new Error("Failed to encode camera frame."));
       },
       "image/jpeg",
-      0.95
+      0.94
     );
   });
+}
+
+export interface RecordedVideoResult {
+  blob: Blob;
+  mimeType: string;
+  width: number;
+  height: number;
+}
+
+export interface VideoRecorderSession {
+  stop: () => Promise<RecordedVideoResult>;
+  cancel: () => void;
+}
+
+function pickSupportedVideoMimeType(): string {
+  if (typeof MediaRecorder === "undefined" || typeof MediaRecorder.isTypeSupported !== "function") {
+    return "";
+  }
+  const candidates = [
+    "video/mp4;codecs=avc1.42E01E",
+    "video/mp4;codecs=avc1",
+    "video/mp4",
+    "video/webm;codecs=vp9",
+    "video/webm;codecs=vp8",
+    "video/webm",
+  ];
+  return candidates.find((type) => MediaRecorder.isTypeSupported(type)) || "";
+}
+
+/**
+ * Starts recording a live watermarked video from the camera preview using Canvas + MediaRecorder.
+ * Falls back to raw camera MediaStream if canvas.captureStream is unavailable.
+ */
+export function startWatermarkedVideoSession(
+  videoEl: HTMLVideoElement,
+  sourceStream: MediaStream,
+  options: {
+    getLocation: () => WorkProofLocation;
+    use24h: boolean;
+  }
+): VideoRecorderSession {
+  if (typeof MediaRecorder === "undefined") {
+    throw new Error("VIDEO_RECORDING_UNSUPPORTED");
+  }
+
+  const rawW = videoEl.videoWidth || 1280;
+  const rawH = videoEl.videoHeight || 720;
+  const maxDim = 1280;
+  const scale = Math.max(rawW, rawH) > maxDim ? maxDim / Math.max(rawW, rawH) : 1;
+  // Ensure even dimensions for hardware H.264/VP8 video encoders on Android
+  const width = Math.max(2, Math.round((rawW * scale) / 2) * 2);
+  const height = Math.max(2, Math.round((rawH * scale) / 2) * 2);
+
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d", { alpha: false });
+
+  const logoImg = new Image();
+  let logoReady = false;
+  logoImg.onload = () => {
+    logoReady = true;
+  };
+  logoImg.src = getExistingAppLogoDataUrl();
+
+  const metrics = computeWatermarkMetrics(width, height);
+  let rafId = 0;
+  let stopped = false;
+
+  const drawFrame = () => {
+    if (stopped || !ctx) return;
+    if (videoEl.readyState >= 2) {
+      ctx.drawImage(videoEl, 0, 0, width, height);
+
+      const loc = options.getLocation();
+      const saudiTime = formatSaudiDateTime(new Date(), options.use24h);
+      const locationText = loc.available ? loc.displayText : "Location Unavailable";
+
+      ctx.save();
+      ctx.shadowColor = "rgba(0, 0, 0, 0.78)";
+      ctx.shadowBlur = Math.max(2, Math.round(metrics.fontSize * 0.28));
+      ctx.shadowOffsetX = 0;
+      ctx.shadowOffsetY = Math.max(1, Math.round(metrics.fontSize * 0.08));
+
+      if (logoReady) {
+        ctx.drawImage(logoImg, metrics.logoX, metrics.logoY, metrics.logoSize, metrics.logoSize);
+      }
+
+      ctx.fillStyle = "#FFFFFF";
+      ctx.textBaseline = "middle";
+      ctx.textAlign = "left";
+      ctx.font = `600 ${metrics.fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
+      ctx.fillText(saudiTime, metrics.textX, metrics.timeY, metrics.maxTextWidth);
+
+      ctx.font = `500 ${Math.max(10, Math.round(metrics.fontSize * 0.94))}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
+      ctx.fillText(locationText, metrics.textX, metrics.locationY, metrics.maxTextWidth);
+      ctx.restore();
+    }
+    rafId = requestAnimationFrame(drawFrame);
+  };
+
+  let recordStream: MediaStream;
+  if (ctx && typeof canvas.captureStream === "function") {
+    drawFrame();
+    recordStream = canvas.captureStream(30);
+  } else {
+    recordStream = sourceStream;
+  }
+
+  const mimeType = pickSupportedVideoMimeType();
+  const recorder = mimeType
+    ? new MediaRecorder(recordStream, { mimeType, videoBitsPerSecond: 2_500_000 })
+    : new MediaRecorder(recordStream);
+
+  const chunks: BlobPart[] = [];
+  recorder.ondataavailable = (ev) => {
+    if (ev.data && ev.data.size > 0) {
+      chunks.push(ev.data);
+    }
+  };
+
+  recorder.start(250);
+
+  const cleanup = () => {
+    stopped = true;
+    if (rafId) cancelAnimationFrame(rafId);
+    if (recordStream !== sourceStream) {
+      recordStream.getTracks().forEach((t) => t.stop());
+    }
+  };
+
+  return {
+    stop: () =>
+      new Promise<RecordedVideoResult>((resolve, reject) => {
+        if (recorder.state === "inactive") {
+          cleanup();
+          const finalMime = recorder.mimeType || mimeType || "video/webm";
+          resolve({
+            blob: new Blob(chunks, { type: finalMime }),
+            mimeType: finalMime,
+            width,
+            height,
+          });
+          return;
+        }
+
+        recorder.onstop = () => {
+          cleanup();
+          const finalMime = recorder.mimeType || mimeType || "video/webm";
+          const blob = new Blob(chunks, { type: finalMime });
+          resolve({
+            blob,
+            mimeType: finalMime,
+            width,
+            height,
+          });
+        };
+        recorder.onerror = (ev: any) => {
+          cleanup();
+          reject(ev?.error || new Error("Video recording failed."));
+        };
+
+        try {
+          recorder.stop();
+        } catch (err) {
+          cleanup();
+          reject(err);
+        }
+      }),
+    cancel: () => {
+      try {
+        if (recorder.state !== "inactive") {
+          recorder.ondataavailable = null;
+          recorder.onstop = null;
+          recorder.stop();
+        }
+      } catch {
+        // Ignore stop errors on cancel
+      } finally {
+        cleanup();
+      }
+    },
+  };
 }
 
 /**
@@ -405,6 +579,24 @@ export function watchDeviceLocation(
         }
 
         if (cancelled) return;
+        // Fast initial network/cached fix so coordinates appear immediately indoors
+        Geolocation.getCurrentPosition({
+          enableHighAccuracy: false,
+          timeout: 3000,
+          maximumAge: 60000,
+        })
+          .then((quickPos) => {
+            if (cancelled) return;
+            onUpdate(
+              buildWorkProofLocation(
+                quickPos.coords.latitude,
+                quickPos.coords.longitude,
+                quickPos.coords.accuracy
+              )
+            );
+          })
+          .catch(() => {});
+
         nativeWatchId = await Geolocation.watchPosition(
           {
             enableHighAccuracy: true,

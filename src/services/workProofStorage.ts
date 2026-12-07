@@ -8,6 +8,12 @@ interface GallerySaverPlugin {
     fileName: string;
     album?: string;
   }): Promise<{ uri: string; fileName: string; album: string }>;
+  saveVideo(options: {
+    base64Data: string;
+    fileName: string;
+    mimeType?: string;
+    album?: string;
+  }): Promise<{ uri: string; fileName: string; album: string }>;
 }
 
 const GallerySaver = registerPlugin<GallerySaverPlugin>("GallerySaver");
@@ -36,6 +42,20 @@ export function buildPhotoFileName(capturedAt: Date, suffix: string = ""): strin
     pad(capturedAt.getSeconds()),
   ].join("");
   return `MyOvertime_${stamp}${suffix}.jpg`;
+}
+
+export function buildVideoFileName(capturedAt: Date, extension: "mp4" | "webm" = "mp4"): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const stamp = [
+    capturedAt.getFullYear(),
+    pad(capturedAt.getMonth() + 1),
+    pad(capturedAt.getDate()),
+    "_",
+    pad(capturedAt.getHours()),
+    pad(capturedAt.getMinutes()),
+    pad(capturedAt.getSeconds()),
+  ].join("");
+  return `MyOvertime_${stamp}.${extension}`;
 }
 
 function triggerBrowserDownload(blob: Blob, fileName: string): void {
@@ -74,6 +94,40 @@ export const WorkProofStorage = {
       const saved = await GallerySaver.saveImage({
         base64Data,
         fileName,
+        album: "My Overtime",
+      });
+      return {
+        target: "gallery",
+        fileName: saved.fileName || fileName,
+        uri: saved.uri,
+      };
+    }
+
+    triggerBrowserDownload(blob, fileName);
+    return {
+      target: "downloads",
+      fileName,
+    };
+  },
+
+  /**
+   * Saves a recorded video directly to the device's Gallery (Android MediaStore.Video)
+   * or triggers a direct download on Web browsers.
+   */
+  async saveVideoToGallery(
+    blob: Blob,
+    options: { capturedAt: Date; mimeType?: string }
+  ): Promise<GallerySaveResult> {
+    const cleanMime = (options.mimeType || blob.type || "video/mp4").split(";")[0].trim();
+    const extension: "mp4" | "webm" = cleanMime.includes("mp4") ? "mp4" : "webm";
+    const fileName = buildVideoFileName(options.capturedAt, extension);
+
+    if (Capacitor.isNativePlatform()) {
+      const base64Data = await blobToBase64(blob);
+      const saved = await GallerySaver.saveVideo({
+        base64Data,
+        fileName,
+        mimeType: cleanMime || `video/${extension}`,
         album: "My Overtime",
       });
       return {
