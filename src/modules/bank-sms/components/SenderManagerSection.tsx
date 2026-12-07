@@ -1,24 +1,41 @@
 import { useMemo, useState } from "react";
 import {
+  AlertTriangle,
   Building2,
   Check,
+  CheckCircle2,
   Edit3,
+  Inbox,
   Plus,
   RefreshCw,
   Search,
+  Settings2,
+  ShieldAlert,
   Trash2,
   X,
 } from "lucide-react";
 import { cn } from "../../../lib/utils";
 import { normalizeSenderAddress } from "../parser";
-import { BankSenderRecord, DiscoveredSmsSender } from "../types";
+import {
+  buildInboxScanFeedback,
+  formatSenderLastSeen,
+} from "../senderDiscovery";
+import {
+  BankSenderRecord,
+  DiscoveredSmsSender,
+  InboxScanResult,
+  SmsPermissionStatus,
+} from "../types";
 
 interface SenderManagerSectionProps {
   selectedSenders: BankSenderRecord[];
-  discoveredSenders: DiscoveredSmsSender[];
-  canReadInbox: boolean;
+  inboxScan: InboxScanResult;
+  readSmsPermission: SmsPermissionStatus;
+  isNative: boolean;
   isScanningInbox: boolean;
   onScanInboxSenders: () => void;
+  onRequestPermissions: () => void;
+  onOpenAppSettings: () => void;
   onAddOrUpdateSender: (input: {
     id?: string;
     address: string;
@@ -30,10 +47,13 @@ interface SenderManagerSectionProps {
 
 export function SenderManagerSection({
   selectedSenders,
-  discoveredSenders,
-  canReadInbox,
+  inboxScan,
+  readSmsPermission,
+  isNative,
   isScanningInbox,
   onScanInboxSenders,
+  onRequestPermissions,
+  onOpenAppSettings,
   onAddOrUpdateSender,
   onDeleteSender,
 }: SenderManagerSectionProps) {
@@ -65,11 +85,16 @@ export function SenderManagerSection({
 
   const filteredDiscovered = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return discoveredSenders.filter((item) => {
+    return inboxScan.senders.filter((item) => {
       if (!q) return true;
       return item.address.toLowerCase().includes(q);
     });
-  }, [discoveredSenders, searchQuery]);
+  }, [inboxScan.senders, searchQuery]);
+
+  const scanFeedback = useMemo(
+    () => buildInboxScanFeedback(inboxScan, readSmsPermission, isNative),
+    [inboxScan, isNative, readSmsPermission]
+  );
 
   const handleAddManual = async () => {
     const addr = manualAddress.trim();
@@ -121,30 +146,139 @@ export function SenderManagerSection({
 
   return (
     <div className="space-y-5">
-      {/* Search + Manual Entry Card */}
-      <section className="bg-surface-variant/30 border border-outline/10 p-5 rounded-3xl space-y-4">
+      {/* Discovered Senders from Android Inbox — Always Visible with Status & Refresh */}
+      <section className="bg-surface-variant/30 border border-outline/10 p-5 rounded-3xl space-y-3">
         <div className="flex items-center justify-between gap-2">
           <div>
-            <h2 className="text-base font-bold text-on-surface">
-              Selected Bank Senders ({selectedSenders.length})
-            </h2>
+            <h3 className="text-base font-bold text-on-surface">
+              Inbox SMS Senders ({filteredDiscovered.length})
+            </h3>
             <p className="text-[11px] text-on-surface-variant opacity-75">
-              Only SMS messages from these senders are processed
+              Tap one or more senders from content://sms/inbox to monitor
             </p>
           </div>
-          {canReadInbox && (
+          {isNative && (
             <button
               type="button"
               onClick={onScanInboxSenders}
               disabled={isScanningInbox}
-              className="px-3 py-2 rounded-xl bg-primary/10 text-primary text-xs font-bold flex items-center gap-1.5 active:scale-95 transition-all disabled:opacity-50"
+              className="min-h-[38px] px-3 py-2 rounded-xl bg-primary/10 text-primary text-xs font-bold flex items-center gap-1.5 active:scale-95 transition-all disabled:opacity-50 shrink-0"
             >
               <RefreshCw
                 className={cn("w-3.5 h-3.5", isScanningInbox && "animate-spin")}
               />
-              <span>{isScanningInbox ? "Scanning..." : "Scan Inbox"}</span>
+              <span>{isScanningInbox ? "Scanning..." : "Refresh SMS"}</span>
             </button>
           )}
+        </div>
+
+        {/* Explicit Status Diagnostic Banner */}
+        <div
+          className={cn(
+            "rounded-2xl p-3.5 border flex items-start gap-2.5",
+            scanFeedback.tone === "success"
+              ? "bg-emerald-500/10 border-emerald-500/20 text-emerald-700 dark:text-emerald-300"
+              : scanFeedback.tone === "warning"
+                ? "bg-amber-500/10 border-amber-500/20 text-amber-700 dark:text-amber-300"
+                : scanFeedback.tone === "error"
+                  ? "bg-red-500/10 border-red-500/20 text-red-700 dark:text-red-300"
+                  : "bg-surface border-outline/15 text-on-surface-variant"
+          )}
+        >
+          <div className="mt-0.5 shrink-0">
+            {scanFeedback.tone === "success" ? (
+              <CheckCircle2 className="w-4 h-4" />
+            ) : scanFeedback.tone === "warning" ? (
+              <ShieldAlert className="w-4 h-4" />
+            ) : scanFeedback.tone === "error" ? (
+              <AlertTriangle className="w-4 h-4" />
+            ) : (
+              <Inbox className="w-4 h-4" />
+            )}
+          </div>
+          <div className="space-y-1 min-w-0 flex-1">
+            <p className="text-xs font-bold leading-snug">{scanFeedback.title}</p>
+            <p className="text-[11px] opacity-90 leading-relaxed">
+              {scanFeedback.description}
+            </p>
+            {isNative && readSmsPermission !== "granted" && (
+              <div className="flex flex-wrap gap-2 pt-1.5">
+                <button
+                  type="button"
+                  onClick={onRequestPermissions}
+                  className="px-3 py-1.5 rounded-lg bg-primary text-on-primary text-[11px] font-bold"
+                >
+                  Grant READ_SMS
+                </button>
+                {scanFeedback.showSettingsHint && (
+                  <button
+                    type="button"
+                    onClick={onOpenAppSettings}
+                    className="px-3 py-1.5 rounded-lg border border-outline/30 text-on-surface text-[11px] font-semibold flex items-center gap-1"
+                  >
+                    <Settings2 className="w-3 h-3" />
+                    <span>Open Settings</span>
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Discovered Inbox Sender Rows */}
+        {filteredDiscovered.length > 0 && (
+          <div className="max-h-72 overflow-y-auto space-y-2 pr-1">
+            {filteredDiscovered.map((item) => {
+              const isSelected = selectedKeyMap.has(
+                normalizeSenderAddress(item.address)
+              );
+              return (
+                <button
+                  key={item.address}
+                  type="button"
+                  onClick={() => void handleToggleDiscovered(item)}
+                  className={cn(
+                    "w-full flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-2xl border text-left transition-all",
+                    isSelected
+                      ? "bg-primary-container/50 border-primary/40"
+                      : "bg-surface border-outline/15 hover:bg-surface-variant/40"
+                  )}
+                >
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-on-surface truncate">
+                      {item.address}
+                    </p>
+                    <p className="text-[10px] text-on-surface-variant opacity-75">
+                      {item.messageCount} message{item.messageCount === 1 ? "" : "s"} ·{" "}
+                      {formatSenderLastSeen(item.lastSeenAt)}
+                    </p>
+                  </div>
+                  <span
+                    className={cn(
+                      "text-[11px] font-bold px-2.5 py-1 rounded-lg shrink-0",
+                      isSelected
+                        ? "bg-primary text-on-primary"
+                        : "bg-surface-variant text-on-surface-variant"
+                    )}
+                  >
+                    {isSelected ? "Selected" : "Select"}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {/* Search + Selected Senders + Manual Entry Card */}
+      <section className="bg-surface-variant/30 border border-outline/10 p-5 rounded-3xl space-y-4">
+        <div>
+          <h2 className="text-base font-bold text-on-surface">
+            Selected Bank Senders ({selectedSenders.length})
+          </h2>
+          <p className="text-[11px] text-on-surface-variant opacity-75">
+            Only SMS messages from these senders are processed
+          </p>
         </div>
 
         {/* Search field */}
@@ -249,7 +383,7 @@ export function SenderManagerSection({
               No bank senders selected yet
             </p>
             <p className="text-[11px] text-on-surface-variant opacity-60 mt-0.5">
-              Add a sender manually below or scan your device SMS Inbox.
+              Tap any discovered sender above or add one manually below.
             </p>
           </div>
         )}
@@ -286,59 +420,6 @@ export function SenderManagerSection({
           </button>
         </div>
       </section>
-
-      {/* Discovered Senders from Android Inbox */}
-      {discoveredSenders.length > 0 && (
-        <section className="bg-surface-variant/30 border border-outline/10 p-5 rounded-3xl space-y-3">
-          <div>
-            <h3 className="text-sm font-bold text-on-surface">
-              Discovered SMS Senders ({filteredDiscovered.length})
-            </h3>
-            <p className="text-[11px] text-on-surface-variant opacity-75">
-              Tap to select or unselect senders from your SMS inbox
-            </p>
-          </div>
-          <div className="max-h-64 overflow-y-auto space-y-2 pr-1">
-            {filteredDiscovered.map((item) => {
-              const isSelected = selectedKeyMap.has(
-                normalizeSenderAddress(item.address)
-              );
-              return (
-                <button
-                  key={item.address}
-                  type="button"
-                  onClick={() => void handleToggleDiscovered(item)}
-                  className={cn(
-                    "w-full flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-2xl border text-left transition-all",
-                    isSelected
-                      ? "bg-primary-container/50 border-primary/40"
-                      : "bg-surface border-outline/15 hover:bg-surface-variant/40"
-                  )}
-                >
-                  <div className="min-w-0">
-                    <p className="text-xs font-bold text-on-surface truncate">
-                      {item.address}
-                    </p>
-                    <p className="text-[10px] text-on-surface-variant opacity-70">
-                      {item.messageCount} recent message{item.messageCount === 1 ? "" : "s"}
-                    </p>
-                  </div>
-                  <span
-                    className={cn(
-                      "text-[11px] font-bold px-2.5 py-1 rounded-lg shrink-0",
-                      isSelected
-                        ? "bg-primary text-on-primary"
-                        : "bg-surface-variant text-on-surface-variant"
-                    )}
-                  >
-                    {isSelected ? "Selected" : "Select"}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </section>
-      )}
     </div>
   );
 }

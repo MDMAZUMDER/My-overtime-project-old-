@@ -23,6 +23,7 @@
 - `src/modules/bank-sms/clipboard.ts` — Native Android `ClipboardManager` + Web Clipboard API helper.
 - `src/modules/bank-sms/nativeBridge.ts` — Isolated Capacitor `registerPlugin("BankSms")` TypeScript bridge.
 - `src/modules/bank-sms/processor.ts` — Processing orchestrator for incoming SMS and batch historical imports.
+- `src/modules/bank-sms/senderDiscovery.ts` — Inbox sender grouping helper, latest timestamp formatter, and explicit permission/query status feedback builder.
 - `src/modules/bank-sms/BankSmsScreen.tsx` — Top-level Bank SMS Manager screen.
 - `src/modules/bank-sms/components/SenderManagerSection.tsx` — Inbox sender scanner, search, multi-select, manual sender entry, custom display names, edit, and delete.
 - `src/modules/bank-sms/components/TransactionHistorySection.tsx` — Filterable/searchable/sortable transaction list with individual Transaction ID copy buttons.

@@ -1,7 +1,7 @@
 import { Capacitor, PluginListenerHandle, registerPlugin } from "@capacitor/core";
 import {
   BankSmsMessage,
-  DiscoveredSmsSender,
+  InboxScanResult,
   SmsPermissionsBundle,
 } from "./types";
 
@@ -13,7 +13,7 @@ export interface BankSmsNativePlugin {
   openAppSettings(): Promise<void>;
   listSmsSenders(options?: {
     limit?: number;
-  }): Promise<{ senders: DiscoveredSmsSender[] }>;
+  }): Promise<InboxScanResult>;
   readHistoricalSms(options: {
     senders: string[];
     sinceTimestamp?: number;
@@ -82,6 +82,39 @@ export async function requestSmsPermissionsBundle(
       receiveSms: "denied",
       readSms: "denied",
       listening: false,
+    };
+  }
+}
+
+export async function fetchInboxSendersResult(
+  limit: number = 1000
+): Promise<InboxScanResult> {
+  if (!Capacitor.isNativePlatform()) {
+    return {
+      status: "web_unsupported",
+      totalRecords: 0,
+      missingAddressCount: 0,
+      senders: [],
+    };
+  }
+  try {
+    const res = await BankSmsNative.listSmsSenders({ limit });
+    const sorted = [...(res.senders || [])].sort(
+      (a, b) => b.lastSeenAt - a.lastSeenAt
+    );
+    return {
+      status: res.status || (sorted.length > 0 ? "loaded" : "empty_inbox"),
+      totalRecords: typeof res.totalRecords === "number" ? res.totalRecords : sorted.length,
+      missingAddressCount:
+        typeof res.missingAddressCount === "number" ? res.missingAddressCount : 0,
+      senders: sorted,
+    };
+  } catch {
+    return {
+      status: "query_failed",
+      totalRecords: 0,
+      missingAddressCount: 0,
+      senders: [],
     };
   }
 }

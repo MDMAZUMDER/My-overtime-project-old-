@@ -20,7 +20,12 @@ import {
   calculateBankSmsStatistics,
   filterTransactionsByCriteria,
 } from "../stats";
-import { BankSenderRecord } from "../types";
+import {
+  buildInboxScanFeedback,
+  formatSenderLastSeen,
+  groupInboxRecordsBySender,
+} from "../senderDiscovery";
+import { BankSenderRecord, RawInboxSmsRecord } from "../types";
 import {
   calculateEntryEarnings,
   calculateHourlyRate,
@@ -489,3 +494,127 @@ test("17. Existing Overtime calculations and settings remain completely intact",
     75
   );
 });
+
+test("18. Inbox sender discovery groups unique senders, latest date, counts, multi-select, refresh, and historical import", async () => {
+  const initialRecords: RawInboxSmsRecord[] = [
+    {
+      id: "1",
+      address: "ALRAJHI",
+      body: "Credited SAR 2,000.00 TrxID: ARB1001",
+      date: 1700000100000,
+    },
+    {
+      id: "2",
+      address: "alrajhi",
+      body: "Purchase SAR 50.00 TrxID: ARB1002",
+      date: 1700000500000,
+    },
+    {
+      id: "3",
+      address: "+966501234567",
+      body: "Sent SAR 300.00 Ref: TX9911",
+      date: 1700000300000,
+    },
+  ];
+
+  // Grouped unique senders sorted by latest message date descending
+  const scan1 = groupInboxRecordsBySender(initialRecords, true);
+  assert.equal(scan1.status, "loaded");
+  assert.equal(scan1.totalRecords, 3);
+  assert.equal(scan1.senders.length, 2);
+  assert.equal(scan1.senders[0].address, "ALRAJHI");
+  assert.equal(scan1.senders[0].messageCount, 2);
+  assert.equal(scan1.senders[0].lastSeenAt, 1700000500000);
+  assert.equal(scan1.senders[1].address, "+966501234567");
+  assert.equal(scan1.senders[1].messageCount, 1);
+  assert.notEqual(formatSenderLastSeen(scan1.senders[0].lastSeenAt), "Date unavailable");
+
+  const loadedFeedback = buildInboxScanFeedback(scan1, "granted", true);
+  assert.equal(loadedFeedback.title, "Sender list successfully loaded");
+  assert.equal(loadedFeedback.tone, "success");
+
+  // Multi-select multiple discovered senders directly without prior manual registration
+  const repo = createInMemoryBankSmsRepository();
+  for (const discovered of scan1.senders) {
+    await repo.upsertSender({
+      id: `sender-${discovered.address}`,
+      address: discovered.address,
+      normalizedKey: normalizeSenderAddress(discovered.address),
+      customDisplayName: discovered.address,
+      source: "sms",
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    });
+  }
+  const selected = await repo.getAllSenders();
+  assert.equal(selected.length, 2);
+
+  // Historical import works immediately after selecting discovered senders
+  const summary = await importHistoricalBankSmsBatch({
+    messages: initialRecords.map((r) => ({
+      sender: r.address || "",
+      body: r.body || "",
+      timestamp: r.date,
+      messageId: r.id,
+    })),
+    selectedSenders: selected,
+    patterns: cloneDefaultPatterns(),
+    deduplicator: new SmsDeduplicator(),
+    repository: repo,
+    permissionGranted: true,
+    copyToClipboard: async () => ({ ok: true }),
+  });
+  assert.equal(summary.imported, 3);
+
+  // Refresh/re-scan picks up newly arrived Inbox sender
+  const updatedRecords: RawInboxSmsRecord[] = [
+    ...initialRecords,
+    {
+      id: "4",
+      address: "bKash",
+      body: "Received Tk 900.00 TrxID: BK771122",
+      date: 1700000900000,
+    },
+  ];
+  const scan2 = groupInboxRecordsBySender(updatedRecords, true);
+  assert.equal(scan2.senders.length, 3);
+  assert.equal(scan2.senders[0].address, "bKash");
+});
+
+test("19. Inbox discovery handles denied permission, empty Inbox, missing addresses, and query failure cleanly", () => {
+  const deniedScan = groupInboxRecordsBySender([], false);
+  assert.equal(deniedScan.status, "permission_denied");
+  const deniedFeedback = buildInboxScanFeedback(deniedScan, "denied", true);
+  assert.equal(deniedFeedback.title, "READ_SMS permission not granted");
+  assert.equal(deniedFeedback.showSettingsHint, true);
+
+  const emptyScan = groupInboxRecordsBySender([], true);
+  assert.equal(emptyScan.status, "empty_inbox");
+  const emptyFeedback = buildInboxScanFeedback(emptyScan, "granted", true);
+  assert.equal(
+    emptyFeedback.title,
+    "Permission granted but no Inbox messages found"
+  );
+
+  const missingAddrScan = groupInboxRecordsBySender(
+    [
+      { id: "1", address: "", body: "msg", date: 1000 },
+      { id: "2", address: null, body: "msg", date: 2000 },
+    ],
+    true
+  );
+  assert.equal(missingAddrScan.status, "missing_addresses");
+  assert.equal(missingAddrScan.totalRecords, 2);
+  assert.equal(missingAddrScan.missingAddressCount, 2);
+  const missingFeedback = buildInboxScanFeedback(missingAddrScan, "granted", true);
+  assert.equal(
+    missingFeedback.title,
+    "SMS records found but sender addresses are missing"
+  );
+
+  const failedScan = groupInboxRecordsBySender(null, true);
+  assert.equal(failedScan.status, "query_failed");
+  const failedFeedback = buildInboxScanFeedback(failedScan, "granted", true);
+  assert.equal(failedFeedback.title, "Inbox query failed");
+});
+

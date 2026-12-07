@@ -28,6 +28,7 @@ import { TransactionDetailModal } from "./components/TransactionDetailModal";
 import { TransactionHistorySection } from "./components/TransactionHistorySection";
 import { getBankSmsRepository } from "./database";
 import {
+  fetchInboxSendersResult,
   getBankSmsNativePlugin,
   getSmsPermissionsBundle,
   openDeviceAppSettings,
@@ -46,8 +47,8 @@ import {
   BankSmsMessage,
   BankTransactionRecord,
   DetectedOtp,
-  DiscoveredSmsSender,
   HistoricalImportSummary,
+  InboxScanResult,
   SmsPatternRule,
   SmsPermissionsBundle,
 } from "./types";
@@ -82,7 +83,12 @@ export default function BankSmsScreen() {
   // Persisted isolated state (via dedicated overime_bank_sms_db)
   const [selectedSenders, setSelectedSenders] = useState<BankSenderRecord[]>([]);
   const [transactions, setTransactions] = useState<BankTransactionRecord[]>([]);
-  const [discoveredSenders, setDiscoveredSenders] = useState<DiscoveredSmsSender[]>([]);
+  const [inboxScan, setInboxScan] = useState<InboxScanResult>(() => ({
+    status: isNative ? "idle" : "web_unsupported",
+    totalRecords: 0,
+    missingAddressCount: 0,
+    senders: [],
+  }));
   const [isScanningInbox, setIsScanningInbox] = useState(false);
   const [isImportingHistory, setIsImportingHistory] = useState(false);
   const [importSummary, setImportSummary] = useState<HistoricalImportSummary | null>(null);
@@ -187,7 +193,59 @@ export default function BankSmsScreen() {
     [repo]
   );
 
-  // Sync permissions and subscribe to live Android SMS broadcasts
+  const handleScanInboxSenders = useCallback(
+    async (knownReadGranted?: boolean) => {
+      if (!isNative) {
+        setInboxScan({
+          status: "web_unsupported",
+          totalRecords: 0,
+          missingAddressCount: 0,
+          senders: [],
+        });
+        return;
+      }
+
+      setIsScanningInbox(true);
+      setInboxScan((prev) => ({
+        ...prev,
+        status: "loading",
+      }));
+
+      try {
+        let canRead = knownReadGranted;
+        if (typeof canRead !== "boolean") {
+          const livePerms = await getSmsPermissionsBundle();
+          setPermissions(livePerms);
+          canRead = livePerms.readSms === "granted";
+        }
+
+        if (!canRead) {
+          setInboxScan({
+            status: "permission_denied",
+            totalRecords: 0,
+            missingAddressCount: 0,
+            senders: [],
+          });
+          return;
+        }
+
+        const result = await fetchInboxSendersResult(1000);
+        setInboxScan(result);
+      } catch {
+        setInboxScan({
+          status: "query_failed",
+          totalRecords: 0,
+          missingAddressCount: 0,
+          senders: [],
+        });
+      } finally {
+        setIsScanningInbox(false);
+      }
+    },
+    [isNative]
+  );
+
+  // Sync live Android permissions, subscribe to SMS broadcasts, and auto-scan Inbox senders
   useEffect(() => {
     if (!isNative) return;
     let mounted = true;
@@ -210,6 +268,18 @@ export default function BankSmsScreen() {
         setPermissions(bundle);
         if (bundle.receiveSms !== "granted" && bundle.readSms !== "granted") {
           setPermissionNotice("SMS permissions were revoked in system settings.");
+        } else {
+          setPermissionNotice(null);
+        }
+        if (bundle.readSms === "granted") {
+          void handleScanInboxSenders(true);
+        } else {
+          setInboxScan({
+            status: "permission_denied",
+            totalRecords: 0,
+            missingAddressCount: 0,
+            senders: [],
+          });
         }
       });
 
@@ -226,6 +296,17 @@ export default function BankSmsScreen() {
           // Listener failed safely
         }
       }
+
+      if (current.readSms === "granted") {
+        void handleScanInboxSenders(true);
+      } else {
+        setInboxScan({
+          status: "permission_denied",
+          totalRecords: 0,
+          missingAddressCount: 0,
+          senders: [],
+        });
+      }
     };
 
     void init();
@@ -236,7 +317,7 @@ export default function BankSmsScreen() {
       void smsHandle?.remove();
       void permHandle?.remove();
     };
-  }, [handleIncomingSms, isNative]);
+  }, [handleIncomingSms, handleScanInboxSenders, isNative]);
 
   const handleRequestPermissions = async () => {
     if (!isNative) return;
@@ -251,7 +332,20 @@ export default function BankSmsScreen() {
       } catch {
         setPermissions((prev) => ({ ...prev, listening: false }));
       }
-    } else if (next.receiveSms === "denied" || next.readSms === "denied") {
+    }
+
+    if (next.readSms === "granted") {
+      await handleScanInboxSenders(true);
+    } else {
+      setInboxScan({
+        status: "permission_denied",
+        totalRecords: 0,
+        missingAddressCount: 0,
+        senders: [],
+      });
+    }
+
+    if (next.receiveSms === "denied" || next.readSms === "denied") {
       setPermissionNotice(
         "SMS permission denied. On Android 13+, if SMS permission is blocked in App Settings, tap top-right menu (⋮) -> Allow restricted settings, then enable SMS access."
       );
@@ -267,22 +361,6 @@ export default function BankSmsScreen() {
     } else {
       const res = await plugin.startListening();
       setPermissions((prev) => ({ ...prev, listening: Boolean(res.listening) }));
-    }
-  };
-
-  const handleScanInboxSenders = async () => {
-    if (!isNative || permissions.readSms !== "granted") return;
-    setIsScanningInbox(true);
-    try {
-      const res = await getBankSmsNativePlugin().listSmsSenders({ limit: 400 });
-      const sorted = [...(res.senders || [])].sort(
-        (a, b) => b.lastSeenAt - a.lastSeenAt
-      );
-      setDiscoveredSenders(sorted);
-    } catch {
-      setPermissionNotice("Unable to scan SMS inbox senders.");
-    } finally {
-      setIsScanningInbox(false);
     }
   };
 
@@ -678,10 +756,13 @@ export default function BankSmsScreen() {
       {activeTab === "senders" && (
         <SenderManagerSection
           selectedSenders={selectedSenders}
-          discoveredSenders={discoveredSenders}
-          canReadInbox={isNative && permissions.readSms === "granted"}
+          inboxScan={inboxScan}
+          readSmsPermission={permissions.readSms}
+          isNative={isNative}
           isScanningInbox={isScanningInbox}
           onScanInboxSenders={() => void handleScanInboxSenders()}
+          onRequestPermissions={() => void handleRequestPermissions()}
+          onOpenAppSettings={() => void openDeviceAppSettings()}
           onAddOrUpdateSender={handleAddOrUpdateSender}
           onDeleteSender={handleDeleteSender}
         />

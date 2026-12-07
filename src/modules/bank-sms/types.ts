@@ -17,6 +17,30 @@ export interface DiscoveredSmsSender {
   messageCount: number;
 }
 
+export type InboxScanStatus =
+  | "idle"
+  | "loading"
+  | "loaded"
+  | "empty_inbox"
+  | "missing_addresses"
+  | "permission_denied"
+  | "query_failed"
+  | "web_unsupported";
+
+export interface RawInboxSmsRecord {
+  id?: string;
+  address: string | null | undefined;
+  body?: string;
+  date: number;
+}
+
+export interface InboxScanResult {
+  status: InboxScanStatus;
+  totalRecords: number;
+  missingAddressCount: number;
+  senders: DiscoveredSmsSender[];
+}
+
 export interface BankSenderRecord {
   id: string;
   address: string;

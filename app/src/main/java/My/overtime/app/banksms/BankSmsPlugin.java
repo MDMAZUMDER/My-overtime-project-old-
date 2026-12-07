@@ -29,16 +29,22 @@ import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.annotation.PermissionCallback;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * TEMPORARY EXPERIMENTAL MODULE: Bank SMS
- * Isolated Capacitor plugin for transparent SMS permissions, sender listing,
- * selected-sender historical import, incoming SMS listening, and main-thread clipboard copy.
+ * Isolated Capacitor plugin for transparent SMS permissions, background-thread Inbox sender discovery
+ * via content://sms/inbox, selected-sender historical import, incoming SMS broadcast receiver,
+ * and main-thread clipboard copy.
  * Zero cloud transmission, zero SMS/OTP persistence in native preferences/logs.
  */
 @CapacitorPlugin(
@@ -57,21 +63,28 @@ import java.util.Set;
 public class BankSmsPlugin extends Plugin {
     private static final String ALIAS_RECEIVE = "receiveSms";
     private static final String ALIAS_READ = "readSms";
+    private static final Uri SMS_INBOX_URI = Uri.parse("content://sms/inbox");
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final ExecutorService ioExecutor = Executors.newSingleThreadExecutor();
+
     private BroadcastReceiver smsReceiver = null;
     private volatile boolean listening = false;
     private volatile String lastReceiveState = null;
     private volatile String lastReadState = null;
 
     private boolean isReceiveGranted() {
-        return ContextCompat.checkSelfPermission(getContext(), Manifest.permission.RECEIVE_SMS)
-            == PackageManager.PERMISSION_GRANTED;
+        return ContextCompat.checkSelfPermission(
+            getContext().getApplicationContext(),
+            Manifest.permission.RECEIVE_SMS
+        ) == PackageManager.PERMISSION_GRANTED;
     }
 
     private boolean isReadGranted() {
-        return ContextCompat.checkSelfPermission(getContext(), Manifest.permission.READ_SMS)
-            == PackageManager.PERMISSION_GRANTED;
+        return ContextCompat.checkSelfPermission(
+            getContext().getApplicationContext(),
+            Manifest.permission.READ_SMS
+        ) == PackageManager.PERMISSION_GRANTED;
     }
 
     private String resolveState(String alias, boolean grantedDirectly) {
@@ -149,51 +162,73 @@ public class BankSmsPlugin extends Plugin {
     }
 
     /**
-     * Lists distinct SMS senders (address + message count + latest timestamp) from device Inbox.
-     * Requires READ_SMS permission. Does NOT read or return SMS body contents.
+     * Queries content://sms/inbox on a background IO thread and returns unique grouped senders
+     * with message counts, latest message timestamp, and explicit query diagnostics.
+     * Never logs or returns full SMS bodies or OTPs.
      */
     @PluginMethod
     public void listSmsSenders(PluginCall call) {
         if (!isReadGranted()) {
-            call.reject("READ_SMS permission is required to inspect SMS senders.");
+            JSObject denied = new JSObject();
+            denied.put("status", "permission_denied");
+            denied.put("totalRecords", 0);
+            denied.put("missingAddressCount", 0);
+            denied.put("senders", new JSArray());
+            call.resolve(denied);
             return;
         }
 
-        Integer limitObj = call.getInt("limit", 400);
-        int scanLimit = limitObj != null ? limitObj : 400;
-        if (scanLimit <= 0 || scanLimit > 1000) {
-            scanLimit = 400;
-        }
+        Integer limitObj = call.getInt("limit", 1000);
+        final int scanLimit = (limitObj != null && limitObj > 0 && limitObj <= 5000) ? limitObj : 1000;
+        final ContentResolver resolver = getContext().getApplicationContext().getContentResolver();
 
-        ContentResolver resolver = getContext().getApplicationContext().getContentResolver();
-        String[] projection = new String[] {
-            Telephony.Sms.ADDRESS,
-            Telephony.Sms.DATE
-        };
+        ioExecutor.execute(() -> {
+            String[] projection = new String[] {
+                Telephony.Sms._ID,
+                Telephony.Sms.ADDRESS,
+                Telephony.Sms.BODY,
+                Telephony.Sms.DATE
+            };
 
-        Map<String, SenderAggregate> map = new HashMap<>();
-        try (Cursor cursor = resolver.query(
-            Telephony.Sms.Inbox.CONTENT_URI,
-            projection,
-            null,
-            null,
-            Telephony.Sms.DATE + " DESC"
-        )) {
-            if (cursor != null) {
-                int scanned = 0;
+            Map<String, SenderAggregate> map = new HashMap<>();
+            int totalRecords = 0;
+            int missingAddressCount = 0;
+
+            try (Cursor cursor = resolver.query(
+                SMS_INBOX_URI,
+                projection,
+                null,
+                null,
+                Telephony.Sms.DATE + " DESC"
+            )) {
+                if (cursor == null) {
+                    JSObject failed = new JSObject();
+                    failed.put("status", "query_failed");
+                    failed.put("totalRecords", 0);
+                    failed.put("missingAddressCount", 0);
+                    failed.put("senders", new JSArray());
+                    call.resolve(failed);
+                    return;
+                }
+
                 int addrIdx = cursor.getColumnIndex(Telephony.Sms.ADDRESS);
                 int dateIdx = cursor.getColumnIndex(Telephony.Sms.DATE);
 
-                while (cursor.moveToNext() && scanned < scanLimit) {
-                    scanned++;
-                    if (addrIdx < 0) continue;
-                    String rawAddress = cursor.getString(addrIdx);
-                    if (rawAddress == null) continue;
-                    String trimmed = rawAddress.trim();
-                    if (trimmed.isEmpty()) continue;
+                while (cursor.moveToNext() && totalRecords < scanLimit) {
+                    totalRecords++;
+                    String rawAddress = addrIdx >= 0 ? cursor.getString(addrIdx) : null;
+                    if (rawAddress == null || rawAddress.trim().isEmpty()) {
+                        missingAddressCount++;
+                        continue;
+                    }
 
+                    String trimmed = rawAddress.trim();
                     long msgDate = dateIdx >= 0 ? cursor.getLong(dateIdx) : 0L;
                     String normKey = normalizeSenderKey(trimmed);
+                    if (normKey.isEmpty()) {
+                        missingAddressCount++;
+                        continue;
+                    }
 
                     SenderAggregate existing = map.get(normKey);
                     if (existing == null) {
@@ -205,32 +240,57 @@ public class BankSmsPlugin extends Plugin {
                         }
                     }
                 }
+            } catch (SecurityException se) {
+                JSObject denied = new JSObject();
+                denied.put("status", "permission_denied");
+                denied.put("totalRecords", 0);
+                denied.put("missingAddressCount", 0);
+                denied.put("senders", new JSArray());
+                call.resolve(denied);
+                return;
+            } catch (Exception e) {
+                JSObject failed = new JSObject();
+                failed.put("status", "query_failed");
+                failed.put("totalRecords", 0);
+                failed.put("missingAddressCount", 0);
+                failed.put("senders", new JSArray());
+                call.resolve(failed);
+                return;
             }
-        } catch (SecurityException se) {
-            call.reject("SMS read permission denied by Android.");
-            return;
-        } catch (Exception e) {
-            call.reject("Unable to list SMS senders.");
-            return;
-        }
 
-        JSArray sendersArray = new JSArray();
-        for (SenderAggregate agg : map.values()) {
-            JSObject row = new JSObject();
-            row.put("address", agg.address);
-            row.put("lastSeenAt", agg.lastSeenAt);
-            row.put("messageCount", agg.count);
-            sendersArray.put(row);
-        }
+            List<SenderAggregate> sortedList = new ArrayList<>(map.values());
+            Collections.sort(sortedList, (a, b) -> Long.compare(b.lastSeenAt, a.lastSeenAt));
 
-        JSObject result = new JSObject();
-        result.put("senders", sendersArray);
-        call.resolve(result);
+            JSArray sendersArray = new JSArray();
+            for (SenderAggregate agg : sortedList) {
+                JSObject row = new JSObject();
+                row.put("address", agg.address);
+                row.put("lastSeenAt", agg.lastSeenAt);
+                row.put("messageCount", agg.count);
+                sendersArray.put(row);
+            }
+
+            String status;
+            if (totalRecords == 0) {
+                status = "empty_inbox";
+            } else if (sortedList.isEmpty()) {
+                status = "missing_addresses";
+            } else {
+                status = "loaded";
+            }
+
+            JSObject result = new JSObject();
+            result.put("status", status);
+            result.put("totalRecords", totalRecords);
+            result.put("missingAddressCount", missingAddressCount);
+            result.put("senders", sendersArray);
+            call.resolve(result);
+        });
     }
 
     /**
-     * Reads historical SMS strictly belonging to user-selected senders.
-     * Requires READ_SMS permission. Returns matching SMS for local client-side parsing.
+     * Reads historical Inbox SMS strictly belonging to user-selected senders on an IO background thread.
+     * Requires READ_SMS permission. Never persists or logs SMS bodies.
      */
     @PluginMethod
     public void readHistoricalSms(PluginCall call) {
@@ -247,7 +307,7 @@ public class BankSmsPlugin extends Plugin {
             return;
         }
 
-        Set<String> allowedKeys = new HashSet<>();
+        final Set<String> allowedKeys = new HashSet<>();
         for (int i = 0; i < requestedSenders.length(); i++) {
             try {
                 String raw = requestedSenders.getString(i);
@@ -268,33 +328,35 @@ public class BankSmsPlugin extends Plugin {
         }
 
         Long sinceObj = call.getLong("sinceTimestamp", 0L);
-        long sinceTimestamp = sinceObj != null ? sinceObj : 0L;
+        final long sinceTimestamp = sinceObj != null ? sinceObj : 0L;
         Integer maxObj = call.getInt("limit", 250);
-        int maxMatches = maxObj != null ? maxObj : 250;
-        if (maxMatches <= 0 || maxMatches > 500) {
-            maxMatches = 250;
-        }
+        final int maxMatches = (maxObj != null && maxObj > 0 && maxObj <= 500) ? maxObj : 250;
+        final ContentResolver resolver = getContext().getApplicationContext().getContentResolver();
 
-        ContentResolver resolver = getContext().getApplicationContext().getContentResolver();
-        String[] projection = new String[] {
-            Telephony.Sms._ID,
-            Telephony.Sms.ADDRESS,
-            Telephony.Sms.BODY,
-            Telephony.Sms.DATE
-        };
+        ioExecutor.execute(() -> {
+            String[] projection = new String[] {
+                Telephony.Sms._ID,
+                Telephony.Sms.ADDRESS,
+                Telephony.Sms.BODY,
+                Telephony.Sms.DATE
+            };
 
-        String selection = sinceTimestamp > 0 ? Telephony.Sms.DATE + " >= ?" : null;
-        String[] selectionArgs = sinceTimestamp > 0 ? new String[] { String.valueOf(sinceTimestamp) } : null;
+            String selection = sinceTimestamp > 0 ? Telephony.Sms.DATE + " >= ?" : null;
+            String[] selectionArgs = sinceTimestamp > 0 ? new String[] { String.valueOf(sinceTimestamp) } : null;
 
-        JSArray messagesArray = new JSArray();
-        try (Cursor cursor = resolver.query(
-            Telephony.Sms.Inbox.CONTENT_URI,
-            projection,
-            selection,
-            selectionArgs,
-            Telephony.Sms.DATE + " DESC"
-        )) {
-            if (cursor != null) {
+            JSArray messagesArray = new JSArray();
+            try (Cursor cursor = resolver.query(
+                SMS_INBOX_URI,
+                projection,
+                selection,
+                selectionArgs,
+                Telephony.Sms.DATE + " DESC"
+            )) {
+                if (cursor == null) {
+                    call.reject("Inbox query returned null cursor.");
+                    return;
+                }
+
                 int idIdx = cursor.getColumnIndex(Telephony.Sms._ID);
                 int addrIdx = cursor.getColumnIndex(Telephony.Sms.ADDRESS);
                 int bodyIdx = cursor.getColumnIndex(Telephony.Sms.BODY);
@@ -326,18 +388,18 @@ public class BankSmsPlugin extends Plugin {
                     );
                     messagesArray.put(item);
                 }
+            } catch (SecurityException se) {
+                call.reject("SMS read permission denied by Android.");
+                return;
+            } catch (Exception e) {
+                call.reject("Failed to read historical SMS messages.");
+                return;
             }
-        } catch (SecurityException se) {
-            call.reject("SMS read permission denied by Android.");
-            return;
-        } catch (Exception e) {
-            call.reject("Failed to read historical SMS messages.");
-            return;
-        }
 
-        JSObject result = new JSObject();
-        result.put("messages", messagesArray);
-        call.resolve(result);
+            JSObject result = new JSObject();
+            result.put("messages", messagesArray);
+            call.resolve(result);
+        });
     }
 
     @PluginMethod
@@ -506,6 +568,7 @@ public class BankSmsPlugin extends Plugin {
     @Override
     protected void handleOnDestroy() {
         unregisterSmsReceiver();
+        ioExecutor.shutdownNow();
         super.handleOnDestroy();
     }
 

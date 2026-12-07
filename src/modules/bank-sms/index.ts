@@ -6,3 +6,4 @@ export * from "./patterns";
 export * from "./database";
 export * from "./stats";
 export * from "./processor";
+export * from "./senderDiscovery";
