@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { User, Globe, Bell, Shield, Database, ChevronRight, Clock, Sun, Moon, SunMoon, ArrowLeft, ShieldCheck } from "lucide-react";
+import { User, Globe, Bell, Shield, ChevronRight, Clock, Sun, Moon, SunMoon, ArrowLeft, ShieldCheck } from "lucide-react";
 import { useStrings } from "../hooks/useStrings";
 import { Link, useNavigate } from "react-router-dom";
 import { StorageService } from "../services/storage";
@@ -48,7 +48,6 @@ export default function Settings() {
     { icon: RiyalIcon, label: STRINGS.settings.overtimeRate, to: "/settings/overtime" },
     { icon: Clock, label: STRINGS.settings.timeFormat, to: "/settings/time-format" },
     { icon: Shield, label: STRINGS.settings.security, to: "/settings/security" },
-    { icon: Database, label: STRINGS.settings.dataManagement, to: "/settings/data-management" },
   ];
 
   return (

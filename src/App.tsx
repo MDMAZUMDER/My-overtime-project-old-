@@ -22,7 +22,6 @@ import NotificationSettings from "./pages/settings/Notifications";
 import OvertimeSettings from "./pages/settings/Overtime";
 import TimeFormatSettings from "./pages/settings/TimeFormat";
 import SecuritySettings from "./pages/settings/Security";
-import DataManagement from "./pages/settings/DataManagement";
 import AppearanceSettings from "./pages/settings/Appearance";
 
 function BackButtonHandler() {
@@ -76,7 +75,6 @@ export default function App() {
           <Route path="settings/overtime" element={<OvertimeSettings />} />
           <Route path="settings/time-format" element={<TimeFormatSettings />} />
           <Route path="settings/security" element={<SecuritySettings />} />
-          <Route path="settings/data-management" element={<DataManagement />} />
           <Route path="settings/appearance" element={<AppearanceSettings />} />
         </Route>
       </Routes>
