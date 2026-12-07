@@ -113,7 +113,7 @@ jobs:
           rm -f /tmp/prev-overtime.apk
           if gh release download latest -p overtime.apk -O /tmp/prev-overtime.apk >/dev/null 2>&1 && [ -s /tmp/prev-overtime.apk ]; then
             BADGING=$("$AAPT2" dump badging /tmp/prev-overtime.apk 2>/dev/null || true)
-            PKG_LINE=$(printf '%s\n' "$BADGING" | awk 'NR==1')
+            PKG_LINE=$(printf '%s\n' "$BADGING" | awk '/^package:/{print; exit}')
             EXTRACTED_VC=$(printf '%s\n' "$PKG_LINE" | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p")
             if [ -n "$EXTRACTED_VC" ]; then
               PREV_VERSION_CODE="$EXTRACTED_VC"
@@ -215,17 +215,25 @@ jobs:
           fi
 
           BADGING_FULL=$("$AAPT2" dump badging "$RELEASE_APK")
-          BADGING=$(printf '%s\n' "$BADGING_FULL" | awk 'NR==1')
-          echo "Badging: $BADGING"
+          PACKAGE_LINE=$(printf '%s\n' "$BADGING_FULL" | awk '/^package:/{print; exit}')
+          echo "Badging: $PACKAGE_LINE"
 
-          ACTUAL_APP_ID=$(printf '%s\n' "$BADGING" | sed -n "s/.*name='\([^']*\)'.*/\1/p")
-          ACTUAL_VC=$(printf '%s\n' "$BADGING" | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p")
-          ACTUAL_VN=$(printf '%s\n' "$BADGING" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")
+          ACTUAL_APP_ID=$(printf '%s\n' "$BADGING_FULL" | awk -F"'" '/^package:/{print $2; exit}')
+          echo "Extracted package ID: $ACTUAL_APP_ID"
+
+          if [ -z "$ACTUAL_APP_ID" ]; then
+            echo "Error: Extracted package ID is empty."
+            printf '%s\n' "$BADGING_FULL" | head -n 20
+            exit 1
+          fi
 
           if [ "$ACTUAL_APP_ID" != "My.overtime.app" ]; then
             echo "Error: applicationId mismatch. Expected My.overtime.app, got $ACTUAL_APP_ID"
             exit 1
           fi
+
+          ACTUAL_VC=$(printf '%s\n' "$PACKAGE_LINE" | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p")
+          ACTUAL_VN=$(printf '%s\n' "$PACKAGE_LINE" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")
 
           if [ -z "$ACTUAL_VC" ] || [ "$ACTUAL_VC" -le "$PREV_VERSION_CODE" ]; then
             echo "Error: versionCode ($ACTUAL_VC) must be strictly greater than previous versionCode ($PREV_VERSION_CODE)"
