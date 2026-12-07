@@ -41,7 +41,7 @@ export class PDFService {
     const hourlyRate = calculateHourlyRate(settings);
     const currency = settings.overtime.currency;
     const lang = settings.language;
-    const isCustomFont = ['bn', 'ar', 'ur'].includes(lang);
+    const isCustomFont = ['bn', 'ar'].includes(lang);
 
     // Force English labels for the PDF as requested
     const PDF_STRINGS = {
@@ -58,7 +58,7 @@ export class PDFService {
 
     const doc = new jsPDF('p', 'mm', 'a4');
     
-    // Load custom font if needed (Bengali, Arabic, Urdu)
+    // Load custom font if needed (Bengali, Arabic)
     // We keep this to support user data (notes, names) in their native script
     if (isCustomFont) {
       try {
@@ -73,9 +73,6 @@ export class PDFService {
             'https://raw.githubusercontent.com/google/fonts/main/ofl/notosansarabic/NotoSansArabic-Regular.ttf',
             'https://cdn.jsdelivr.net/gh/googlefonts/noto-fonts@master/hinted/ttf/NotoSansArabic/NotoSansArabic-Regular.ttf',
             'https://fonts.gstatic.com/s/notosansarabic/v18/n8AUmZve1QYdyf_7TDErB6sqY_Y.ttf'
-          ],
-          ur: [
-            'https://raw.githubusercontent.com/google/fonts/main/ofl/notosansarabic/NotoSansArabic-Regular.ttf'
           ]
         };
         
@@ -117,7 +114,7 @@ export class PDFService {
     const contentWidth = pageWidth - (margin * 2);
     const fontFamily = isCustomFont ? 'CustomFont' : 'helvetica';
     const fontStyle = isCustomFont ? 'normal' : 'bold';
-    const isRTL = ['ar', 'ur'].includes(lang);
+    const isRTL = lang === 'ar';
     
     // 1. Professional Header
     doc.setFillColor(99, 102, 241); // #6366f1

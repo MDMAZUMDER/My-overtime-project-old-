@@ -96,9 +96,7 @@ export default function Reports() {
         ? "bn-BD"
         : settings.language === "ar"
           ? "ar-SA"
-          : settings.language === "ur"
-            ? "ur-PK"
-            : "en-US";
+          : "en-US";
 
     entries.forEach(entry => {
       const date = parseLocalDate(entry.date);

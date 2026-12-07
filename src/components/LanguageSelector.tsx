@@ -17,7 +17,6 @@ export default function LanguageSelector({ onSelect }: LanguageSelectorProps) {
     { id: "bn", label: "বাংলা", sub: "Bengali" },
     { id: "en", label: "English", sub: "English" },
     { id: "ar", label: "العربية", sub: "Arabic" },
-    { id: "ur", label: "اردو", sub: "Urdu" },
   ];
 
   const handleSelect = (lang: Language) => {

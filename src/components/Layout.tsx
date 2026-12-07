@@ -59,9 +59,9 @@ export default function Layout() {
 
     applyTheme(theme);
 
-    // Handle RTL for Arabic and Urdu
+    // Handle RTL for Arabic
     const currentSettings = StorageService.getSettings();
-    if (currentSettings.language === 'ar' || currentSettings.language === 'ur') {
+    if (currentSettings.language === 'ar') {
       document.documentElement.dir = 'rtl';
     } else {
       document.documentElement.dir = 'ltr';
@@ -83,8 +83,8 @@ export default function Layout() {
       const newSettings = StorageService.getSettings();
       setTheme(newSettings.appearance.theme);
       
-      // Handle RTL for Arabic and Urdu
-      if (newSettings.language === 'ar' || newSettings.language === 'ur') {
+      // Handle RTL for Arabic
+      if (newSettings.language === 'ar') {
         document.documentElement.dir = 'rtl';
       } else {
         document.documentElement.dir = 'ltr';

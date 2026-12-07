@@ -1,6 +1,7 @@
 import {
   AppSettings,
   DEFAULT_SETTINGS,
+  Language,
   UserProfile,
   OvertimeEntry,
   HistoryEntry,
@@ -40,9 +41,16 @@ export const StorageService = {
     const saved = safeParse<Partial<AppSettings> | null>(localStorage.getItem(KEYS.SETTINGS), null);
     if (!saved) return DEFAULT_SETTINGS;
 
+    const validLanguages: Language[] = ["bn", "en", "ar"];
+    const language: Language =
+      saved.language && validLanguages.includes(saved.language as Language)
+        ? (saved.language as Language)
+        : DEFAULT_SETTINGS.language;
+
     return {
       ...DEFAULT_SETTINGS,
       ...saved,
+      language,
       notifications: { ...DEFAULT_SETTINGS.notifications, ...saved.notifications },
       overtime: { ...DEFAULT_SETTINGS.overtime, ...saved.overtime },
       timeFormat: { ...DEFAULT_SETTINGS.timeFormat, ...saved.timeFormat },
