@@ -62,6 +62,22 @@ export interface SmsPatternRule {
 
 export type TransactionDirection = "received" | "sent" | "payment" | "unknown";
 
+export type ClassificationConfidence = "high" | "medium" | "low";
+
+export type SmsClassificationCategory =
+  | "transaction"
+  | "otp"
+  | "transaction_and_otp"
+  | "unrelated";
+
+export interface SmsClassificationResult {
+  category: SmsClassificationCategory;
+  confidence: ClassificationConfidence;
+  score: number;
+  inferredBankName: string;
+  reasons: string[];
+}
+
 export type ClipboardCopyStatus =
   | "copied_auto"
   | "copied_manual"
@@ -72,7 +88,7 @@ export interface BankTransactionRecord {
   id: string;
   senderId: string;
   senderAddress: string;
-  senderName: string; // Bank/sender display name or raw sender
+  senderName: string; // Automatically detected bank/sender display name
   transactionName: string; // Optional person/merchant/custom name (kept separate from senderName)
   transactionId: string;
   patternLabel: string;
@@ -86,6 +102,8 @@ export interface BankTransactionRecord {
   description: string; // Sanitized note, never contains OTP
   availableBalance: number | null;
   balanceCurrency: string;
+  confidence: "high" | "medium";
+  classificationReasons: string[];
   needsReview: boolean;
   uncertainFields: string[];
   copyStatus: ClipboardCopyStatus;
@@ -129,7 +147,7 @@ export interface ParsedTransactionFields {
 }
 
 export interface ParsedBankSmsResult {
-  matchedSender: BankSenderRecord | null;
+  classification: SmsClassificationResult;
   hasTransactionData: boolean;
   transaction: ParsedTransactionFields | null;
   otp: string | null;
@@ -138,13 +156,14 @@ export interface ParsedBankSmsResult {
 export type SmsProcessStatus =
   | "processed"
   | "duplicate"
-  | "ignored_unselected_sender"
+  | "ignored_unrelated"
   | "ignored_no_match"
   | "permission_denied";
 
 export interface SmsProcessOutcome {
   status: SmsProcessStatus;
   fingerprint: string;
+  classification: SmsClassificationResult;
   transaction: BankTransactionRecord | null;
   otp: DetectedOtp | null;
 }
@@ -168,6 +187,8 @@ export interface BankSmsStatistics {
 export interface HistoricalImportSummary {
   scanned: number;
   imported: number;
+  reviewCount: number;
   duplicatesSkipped: number;
-  ignoredNonTransaction: number;
+  ignoredUnrelated: number;
+  ignoredOtpOnly: number;
 }

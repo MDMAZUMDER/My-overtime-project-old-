@@ -4,14 +4,13 @@ import { Capacitor, PluginListenerHandle } from "@capacitor/core";
 import {
   ArrowLeft,
   BarChart3,
-  Building2,
   ChevronDown,
   ChevronUp,
   Copy,
-  Download,
   KeyRound,
   Plus,
   ReceiptText,
+  RefreshCw,
   RotateCcw,
   Settings2,
   ShieldAlert,
@@ -23,18 +22,17 @@ import { cn } from "../../lib/utils";
 import { copyTextToDeviceClipboard } from "./clipboard";
 import { BankSmsStatsSection } from "./components/BankSmsStatsSection";
 import { OtpDetectorSection } from "./components/OtpDetectorSection";
-import { SenderManagerSection } from "./components/SenderManagerSection";
 import { TransactionDetailModal } from "./components/TransactionDetailModal";
 import { TransactionHistorySection } from "./components/TransactionHistorySection";
 import { getBankSmsRepository } from "./database";
 import {
-  fetchInboxSendersResult,
   getBankSmsNativePlugin,
   getSmsPermissionsBundle,
   openDeviceAppSettings,
+  readAllInboxMessages,
   requestSmsPermissionsBundle,
 } from "./nativeBridge";
-import { normalizeSenderAddress, SmsDeduplicator } from "./parser";
+import { SmsDeduplicator } from "./parser";
 import {
   cloneDefaultPatterns,
   loadSavedTxPatterns,
@@ -43,17 +41,18 @@ import {
 } from "./patterns";
 import { importHistoricalBankSmsBatch, processBankSmsMessage } from "./processor";
 import {
-  BankSenderRecord,
   BankSmsMessage,
   BankTransactionRecord,
   DetectedOtp,
   HistoricalImportSummary,
-  InboxScanResult,
+  InboxScanStatus,
   SmsPatternRule,
   SmsPermissionsBundle,
 } from "./types";
 
-type BankSmsTab = "transactions" | "senders" | "stats" | "otp_rules";
+type BankSmsTab = "transactions" | "stats" | "otp_rules";
+
+const OTP_RETENTION_MS = 180_000; // Auto-clear ephemeral OTP after 3 minutes
 
 function formatShortTime(ts: number): string {
   try {
@@ -80,35 +79,34 @@ export default function BankSmsScreen() {
   });
   const [permissionNotice, setPermissionNotice] = useState<string | null>(null);
 
-  // Persisted isolated state (via dedicated overime_bank_sms_db)
-  const [selectedSenders, setSelectedSenders] = useState<BankSenderRecord[]>([]);
+  // Persisted isolated state (via dedicated overtime_bank_sms_db)
   const [transactions, setTransactions] = useState<BankTransactionRecord[]>([]);
-  const [inboxScan, setInboxScan] = useState<InboxScanResult>(() => ({
-    status: isNative ? "idle" : "web_unsupported",
-    totalRecords: 0,
-    missingAddressCount: 0,
-    senders: [],
-  }));
   const [isScanningInbox, setIsScanningInbox] = useState(false);
-  const [isImportingHistory, setIsImportingHistory] = useState(false);
-  const [importSummary, setImportSummary] = useState<HistoricalImportSummary | null>(null);
-
-  // Ephemeral in-memory UI state (OTPs NEVER stored on disk)
-  const [latestIncomingTx, setLatestIncomingTx] = useState<BankTransactionRecord | null>(
+  const [scanStatus, setScanStatus] = useState<InboxScanStatus>(
+    isNative ? "idle" : "web_unsupported"
+  );
+  const [importSummary, setImportSummary] = useState<HistoricalImportSummary | null>(
     null
   );
+
+  // Ephemeral in-memory UI state (OTPs NEVER stored on disk)
+  const [latestIncomingTx, setLatestIncomingTx] =
+    useState<BankTransactionRecord | null>(null);
   const [latestOtp, setLatestOtp] = useState<DetectedOtp | null>(null);
-  const [selectedTxModal, setSelectedTxModal] = useState<BankTransactionRecord | null>(null);
+  const [selectedTxModal, setSelectedTxModal] =
+    useState<BankTransactionRecord | null>(null);
   const [copiedTxRecordId, setCopiedTxRecordId] = useState<string | null>(null);
 
   // Configurable Transaction ID parsing patterns
-  const [patterns, setPatterns] = useState<SmsPatternRule[]>(() => loadSavedTxPatterns());
+  const [patterns, setPatterns] = useState<SmsPatternRule[]>(() =>
+    loadSavedTxPatterns()
+  );
   const [showPatternsPanel, setShowPatternsPanel] = useState(false);
   const [newRuleLabel, setNewRuleLabel] = useState("");
   const [newRuleRegex, setNewRuleRegex] = useState("");
   const [newRuleError, setNewRuleError] = useState<string | null>(null);
 
-  // Compliant offline local SMS analyzer / simulator (never transmits anything)
+  // Offline Local SMS Analyzer (never requires manual senders or network)
   const [showLocalInput, setShowLocalInput] = useState(false);
   const [localSender, setLocalSender] = useState("ALRAJHI");
   const [localBody, setLocalBody] = useState(
@@ -116,14 +114,9 @@ export default function BankSmsScreen() {
   );
   const [localStatus, setLocalStatus] = useState<string | null>(null);
 
-  const deduplicatorRef = useRef<SmsDeduplicator>(new SmsDeduplicator(250));
-  const sendersRef = useRef<BankSenderRecord[]>(selectedSenders);
+  const deduplicatorRef = useRef<SmsDeduplicator>(new SmsDeduplicator(400));
   const patternsRef = useRef<SmsPatternRule[]>(patterns);
   const permissionsRef = useRef<SmsPermissionsBundle>(permissions);
-
-  useEffect(() => {
-    sendersRef.current = selectedSenders;
-  }, [selectedSenders]);
 
   useEffect(() => {
     patternsRef.current = patterns;
@@ -141,13 +134,19 @@ export default function BankSmsScreen() {
     };
   }, []);
 
+  // Auto-expire ephemeral OTP so it is never retained longer than necessary
+  useEffect(() => {
+    if (!latestOtp) return;
+    const timer = window.setTimeout(() => {
+      setLatestOtp(null);
+    }, OTP_RETENTION_MS);
+    return () => window.clearTimeout(timer);
+  }, [latestOtp]);
+
   const refreshLocalDb = useCallback(async () => {
-    const [loadedSenders, loadedTxs] = await Promise.all([
-      repo.getAllSenders(),
-      repo.getAllTransactions(),
-    ]);
-    setSelectedSenders(loadedSenders);
+    const loadedTxs = await repo.getAllTransactions();
     setTransactions(loadedTxs);
+    return loadedTxs;
   }, [repo]);
 
   useEffect(() => {
@@ -167,7 +166,6 @@ export default function BankSmsScreen() {
 
       const outcome = await processBankSmsMessage({
         message: msg,
-        selectedSenders: sendersRef.current,
         patterns: patternsRef.current,
         deduplicator: deduplicatorRef.current,
         repository: repo,
@@ -179,8 +177,7 @@ export default function BankSmsScreen() {
 
       if (outcome.transaction) {
         setLatestIncomingTx(outcome.transaction);
-        const updatedTxs = await repo.getAllTransactions();
-        setTransactions(updatedTxs);
+        await refreshLocalDb();
       }
 
       if (outcome.otp) {
@@ -190,26 +187,18 @@ export default function BankSmsScreen() {
 
       return outcome;
     },
-    [repo]
+    [refreshLocalDb, repo]
   );
 
-  const handleScanInboxSenders = useCallback(
+  const handleAutoScanInbox = useCallback(
     async (knownReadGranted?: boolean) => {
       if (!isNative) {
-        setInboxScan({
-          status: "web_unsupported",
-          totalRecords: 0,
-          missingAddressCount: 0,
-          senders: [],
-        });
+        setScanStatus("web_unsupported");
         return;
       }
 
       setIsScanningInbox(true);
-      setInboxScan((prev) => ({
-        ...prev,
-        status: "loading",
-      }));
+      setScanStatus("loading");
 
       try {
         let canRead = knownReadGranted;
@@ -220,32 +209,49 @@ export default function BankSmsScreen() {
         }
 
         if (!canRead) {
-          setInboxScan({
-            status: "permission_denied",
-            totalRecords: 0,
-            missingAddressCount: 0,
-            senders: [],
+          setScanStatus("permission_denied");
+          return;
+        }
+
+        const inboxRes = await readAllInboxMessages({ limit: 800 });
+        setScanStatus(inboxRes.status);
+
+        if (inboxRes.status !== "loaded" || inboxRes.messages.length === 0) {
+          setImportSummary({
+            scanned: inboxRes.totalRecords,
+            imported: 0,
+            reviewCount: 0,
+            duplicatesSkipped: 0,
+            ignoredUnrelated: 0,
+            ignoredOtpOnly: 0,
           });
           return;
         }
 
-        const result = await fetchInboxSendersResult(1000);
-        setInboxScan(result);
-      } catch {
-        setInboxScan({
-          status: "query_failed",
-          totalRecords: 0,
-          missingAddressCount: 0,
-          senders: [],
+        const summary = await importHistoricalBankSmsBatch({
+          messages: inboxRes.messages,
+          patterns: patternsRef.current,
+          deduplicator: deduplicatorRef.current,
+          repository: repo,
+          permissionGranted: true,
+          copyToClipboard: copyTextToDeviceClipboard,
         });
+
+        setImportSummary(summary);
+        await refreshLocalDb();
+      } catch {
+        setScanStatus("query_failed");
+        setPermissionNotice(
+          "Unable to scan Android SMS Inbox. Check SMS permission in App Settings and tap Rescan Inbox."
+        );
       } finally {
         setIsScanningInbox(false);
       }
     },
-    [isNative]
+    [isNative, refreshLocalDb, repo]
   );
 
-  // Sync live Android permissions, subscribe to SMS broadcasts, and auto-scan Inbox senders
+  // Sync live Android permissions, subscribe to incoming SMS, and auto-scan Inbox automatically
   useEffect(() => {
     if (!isNative) return;
     let mounted = true;
@@ -272,14 +278,9 @@ export default function BankSmsScreen() {
           setPermissionNotice(null);
         }
         if (bundle.readSms === "granted") {
-          void handleScanInboxSenders(true);
+          void handleAutoScanInbox(true);
         } else {
-          setInboxScan({
-            status: "permission_denied",
-            totalRecords: 0,
-            missingAddressCount: 0,
-            senders: [],
-          });
+          setScanStatus("permission_denied");
         }
       });
 
@@ -298,14 +299,9 @@ export default function BankSmsScreen() {
       }
 
       if (current.readSms === "granted") {
-        void handleScanInboxSenders(true);
+        void handleAutoScanInbox(true);
       } else {
-        setInboxScan({
-          status: "permission_denied",
-          totalRecords: 0,
-          missingAddressCount: 0,
-          senders: [],
-        });
+        setScanStatus("permission_denied");
       }
     };
 
@@ -317,7 +313,7 @@ export default function BankSmsScreen() {
       void smsHandle?.remove();
       void permHandle?.remove();
     };
-  }, [handleIncomingSms, handleScanInboxSenders, isNative]);
+  }, [handleAutoScanInbox, handleIncomingSms, isNative]);
 
   const handleRequestPermissions = async () => {
     if (!isNative) return;
@@ -335,14 +331,9 @@ export default function BankSmsScreen() {
     }
 
     if (next.readSms === "granted") {
-      await handleScanInboxSenders(true);
+      await handleAutoScanInbox(true);
     } else {
-      setInboxScan({
-        status: "permission_denied",
-        totalRecords: 0,
-        missingAddressCount: 0,
-        senders: [],
-      });
+      setScanStatus("permission_denied");
     }
 
     if (next.receiveSms === "denied" || next.readSms === "denied") {
@@ -364,80 +355,18 @@ export default function BankSmsScreen() {
     }
   };
 
-  const handleImportHistoricalSms = async () => {
-    if (!isNative || permissions.readSms !== "granted") return;
-    if (selectedSenders.length === 0) {
-      setPermissionNotice("Select at least one bank sender before importing historical SMS.");
-      setActiveTab("senders");
-      return;
-    }
-
-    setIsImportingHistory(true);
-    setImportSummary(null);
-    try {
-      const senderAddresses = selectedSenders.map((s) => s.address);
-      const res = await getBankSmsNativePlugin().readHistoricalSms({
-        senders: senderAddresses,
-        limit: 250,
-      });
-
-      const summary = await importHistoricalBankSmsBatch({
-        messages: res.messages || [],
-        selectedSenders,
-        patterns: patternsRef.current,
-        deduplicator: deduplicatorRef.current,
-        repository: repo,
-        permissionGranted: permissions.readSms === "granted",
-        copyToClipboard: copyTextToDeviceClipboard,
-      });
-
-      setImportSummary(summary);
-      await refreshLocalDb();
-    } catch {
-      setPermissionNotice("Failed to import historical SMS messages.");
-    } finally {
-      setIsImportingHistory(false);
-    }
-  };
-
-  const handleAddOrUpdateSender = async (input: {
-    id?: string;
-    address: string;
-    customDisplayName: string;
-    source: "sms" | "manual";
-  }) => {
-    const normalizedKey = normalizeSenderAddress(input.address);
-    if (!normalizedKey) return;
-    const now = Date.now();
-    const existingByKey = selectedSenders.find((s) => s.normalizedKey === normalizedKey);
-    const id =
-      input.id ||
-      existingByKey?.id ||
-      `sender-${now}-${Math.random().toString(36).slice(2, 6)}`;
-
-    await repo.upsertSender({
-      id,
-      address: input.address.trim(),
-      normalizedKey,
-      customDisplayName: input.customDisplayName.trim() || input.address.trim(),
-      source: input.source,
-      createdAt: existingByKey?.createdAt || now,
-      updatedAt: now,
-    });
-    await refreshLocalDb();
-  };
-
-  const handleDeleteSender = async (id: string) => {
-    await repo.deleteSender(id);
-    await refreshLocalDb();
-  };
-
   const handleCopyTxId = async (tx: BankTransactionRecord) => {
     if (!tx.transactionId) return;
-    const res = await copyTextToDeviceClipboard(tx.transactionId, "Bank Transaction ID");
+    const res = await copyTextToDeviceClipboard(
+      tx.transactionId,
+      "Bank Transaction ID"
+    );
     if (res.ok) {
       setCopiedTxRecordId(tx.id);
-      setTimeout(() => setCopiedTxRecordId((cur) => (cur === tx.id ? null : cur)), 2000);
+      setTimeout(
+        () => setCopiedTxRecordId((cur) => (cur === tx.id ? null : cur)),
+        2000
+      );
       if (latestIncomingTx?.id === tx.id) {
         setLatestIncomingTx((prev) =>
           prev ? { ...prev, copyStatus: "copied_manual" } : null
@@ -512,16 +441,6 @@ export default function BankSmsScreen() {
   const handleRunLocalAnalyze = async () => {
     setLocalStatus(null);
     const senderText = localSender.trim() || "BANK";
-    // If sender is not yet in selected senders, remind clearly or allow quick-add
-    const matching = selectedSenders.find(
-      (s) => s.normalizedKey === normalizeSenderAddress(senderText)
-    );
-    if (!matching) {
-      setLocalStatus(
-        `Sender "${senderText}" is not in your Selected Bank Senders list. Add it in the Senders tab first.`
-      );
-      return;
-    }
 
     const outcome = await handleIncomingSms(
       {
@@ -535,23 +454,59 @@ export default function BankSmsScreen() {
 
     if (outcome.status === "duplicate") {
       setLocalStatus("Duplicate SMS blocked (already processed).");
+    } else if (outcome.status === "ignored_unrelated") {
+      setLocalStatus(
+        "Ignored as Low Confidence / non-banking SMS (personal chat or promo)."
+      );
     } else if (outcome.status === "ignored_no_match") {
-      setLocalStatus("No recognizable transaction or OTP fields found in message.");
+      setLocalStatus("No recognizable transaction or OTP fields found.");
     } else if (outcome.transaction && outcome.otp) {
-      setLocalStatus("Transaction saved, TrxID auto-copied, and OTP shown (manual copy only).");
+      setLocalStatus(
+        `Detected (${outcome.transaction.confidence} confidence), TrxID auto-copied, and OTP shown separately.`
+      );
     } else if (outcome.transaction) {
+      const confNote =
+        outcome.transaction.confidence === "medium"
+          ? "Saved under Review (medium confidence)."
+          : "Saved locally (high confidence).";
       setLocalStatus(
         outcome.transaction.copyStatus === "copied_auto"
-          ? "Transaction saved and Transaction ID auto-copied to clipboard."
-          : "Transaction saved locally."
+          ? `${confNote} Transaction ID auto-copied to clipboard.`
+          : confNote
       );
     } else if (outcome.otp) {
-      setLocalStatus("OTP detected in memory only (never saved or auto-copied).");
+      setLocalStatus(
+        "Banking OTP detected in memory only (never saved or auto-copied)."
+      );
     }
   };
 
   const bothGranted =
     permissions.receiveSms === "granted" && permissions.readSms === "granted";
+
+  const emptyStatusTitle =
+    scanStatus === "permission_denied"
+      ? "READ_SMS permission required"
+      : scanStatus === "empty_inbox"
+        ? "No SMS messages found in Inbox"
+        : scanStatus === "query_failed"
+          ? "Could not query device SMS Inbox"
+          : scanStatus === "web_unsupported"
+            ? "Web Preview Mode"
+            : "No banking or financial SMS found";
+
+  const emptyStatusDescription =
+    scanStatus === "permission_denied"
+      ? "Grant READ_SMS permission above to automatically detect banking transactions from your Inbox."
+      : scanStatus === "empty_inbox"
+        ? "Permission is granted, but content://sms/inbox returned 0 messages."
+        : scanStatus === "query_failed"
+          ? "Android blocked or failed the Inbox query. Verify SMS access in App Settings and tap Rescan Inbox."
+          : scanStatus === "web_unsupported"
+            ? "Device Inbox scanning runs on the Android APK. Test English or Arabic bank SMS offline inside OTP & Rules -> Local Bank SMS Analyzer."
+            : importSummary
+              ? `Scanned ${importSummary.scanned} Inbox SMS locally — ordinary conversations and non-banking messages were ignored.`
+              : "Tap Rescan Inbox to scan your SMS Inbox locally.";
 
   return (
     <div className="space-y-5 pb-24">
@@ -571,29 +526,30 @@ export default function BankSmsScreen() {
               Bank SMS
             </h1>
             <p className="text-xs text-on-surface-variant opacity-75">
-              Isolated on-device transaction & OTP manager
+              Automatic on-device bank & OTP detector
             </p>
           </div>
         </div>
         <span className="text-[11px] font-semibold text-primary bg-primary/10 px-2.5 py-1 rounded-xl">
-          Local Only
+          100% Local
         </span>
       </header>
 
-      {/* Transparent Permission & Privacy Control Card */}
+      {/* Transparent Permission, Auto-Scan & Privacy Control Card */}
       <section className="bg-surface-variant/30 border border-outline/10 p-4 rounded-3xl space-y-3">
         <div className="flex items-start gap-3">
           <div
             className={cn(
               "p-2.5 rounded-2xl shrink-0",
-              permissions.receiveSms === "granted" && permissions.listening
+              bothGranted && permissions.listening
                 ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
-                : permissions.receiveSms === "denied"
+                : permissions.receiveSms === "denied" ||
+                    permissions.readSms === "denied"
                   ? "bg-red-500/15 text-red-600 dark:text-red-400"
                   : "bg-primary/15 text-primary"
             )}
           >
-            {permissions.receiveSms === "granted" ? (
+            {bothGranted ? (
               <ShieldCheck className="w-5 h-5" />
             ) : (
               <ShieldAlert className="w-5 h-5" />
@@ -602,18 +558,18 @@ export default function BankSmsScreen() {
           <div className="space-y-1 min-w-0">
             <p className="text-sm font-bold text-on-surface">
               {!isNative
-                ? "Web Preview Mode (Local Analyzer Ready)"
+                ? "Web Preview Mode (Local Rule Classifier Ready)"
                 : bothGranted
                   ? permissions.listening
-                    ? "SMS Permissions Granted · Live Listener Active"
-                    : "SMS Permissions Granted · Listener Paused"
+                    ? "Auto-Detection Active · Live & Historical"
+                    : "Auto-Scan Ready · Live Listener Paused"
                   : permissions.receiveSms === "denied" ||
                       permissions.readSms === "denied"
                     ? "SMS Permission Denied"
                     : "SMS Permissions Required for Automatic Detection"}
             </p>
             <p className="text-xs text-on-surface-variant leading-relaxed">
-              RECEIVE_SMS listens for new bank SMS; READ_SMS lets you pick senders and import past bank SMS. All parsing and storage stay strictly on this device.
+              Automatically identifies English & Arabic bank transactions and OTPs locally from your Inbox without manual sender setup. Zero data leaves this device.
             </p>
           </div>
         </div>
@@ -661,13 +617,15 @@ export default function BankSmsScreen() {
             {permissions.readSms === "granted" && (
               <button
                 type="button"
-                onClick={() => void handleImportHistoricalSms()}
-                disabled={isImportingHistory}
+                onClick={() => void handleAutoScanInbox()}
+                disabled={isScanningInbox}
                 className="min-h-[40px] px-3.5 py-2 rounded-xl bg-primary/10 text-primary text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
               >
-                <Download className="w-3.5 h-3.5" />
+                <RefreshCw
+                  className={cn("w-3.5 h-3.5", isScanningInbox && "animate-spin")}
+                />
                 <span>
-                  {isImportingHistory ? "Importing..." : "Import Past SMS"}
+                  {isScanningInbox ? "Scanning Inbox..." : "Rescan Inbox"}
                 </span>
               </button>
             )}
@@ -675,20 +633,28 @@ export default function BankSmsScreen() {
         )}
 
         {importSummary && (
-          <p className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">
-            Imported {importSummary.imported} transactions ·{" "}
-            {importSummary.duplicatesSkipped} duplicates skipped (scanned{" "}
-            {importSummary.scanned} selected-sender SMS).
+          <p className="text-xs font-semibold text-on-surface-variant">
+            Scanned {importSummary.scanned} SMS · Detected{" "}
+            <span className="text-emerald-600 dark:text-emerald-400">
+              {importSummary.imported}
+            </span>{" "}
+            new transaction{importSummary.imported === 1 ? "" : "s"}
+            {importSummary.reviewCount > 0
+              ? ` (${importSummary.reviewCount} for Review)`
+              : ""}
+            {importSummary.duplicatesSkipped > 0
+              ? ` · ${importSummary.duplicatesSkipped} duplicate${importSummary.duplicatesSkipped === 1 ? "" : "s"} skipped`
+              : ""}
+            .
           </p>
         )}
       </section>
 
-      {/* Module Tabs */}
-      <nav className="grid grid-cols-4 gap-1 bg-surface-variant/50 p-1 rounded-2xl">
+      {/* Module Navigation (No manual Sender tab!) */}
+      <nav className="grid grid-cols-3 gap-1 bg-surface-variant/50 p-1 rounded-2xl">
         {(
           [
             { id: "transactions", label: "History", icon: ReceiptText },
-            { id: "senders", label: "Senders", icon: Building2 },
             { id: "stats", label: "Stats", icon: BarChart3 },
             { id: "otp_rules", label: "OTP & Rules", icon: KeyRound },
           ] as const
@@ -710,9 +676,17 @@ export default function BankSmsScreen() {
         ))}
       </nav>
 
-      {/* TAB 1: TRANSACTIONS + LATEST AUTO-COPIED TRX ID */}
+      {/* TAB 1: AUTOMATIC TRANSACTION HISTORY + EPHEMERAL OTP + LATEST TRX ID */}
       {activeTab === "transactions" && (
         <div className="space-y-4">
+          {latestOtp && (
+            <OtpDetectorSection
+              latestOtp={latestOtp}
+              onManualCopyOtp={() => void handleManualCopyOtp()}
+              onClearOtp={() => setLatestOtp(null)}
+            />
+          )}
+
           {latestIncomingTx && latestIncomingTx.transactionId && (
             <div className="bg-primary-container/60 border border-primary/20 rounded-2xl p-3.5 flex items-center justify-between gap-3">
               <div className="min-w-0">
@@ -744,39 +718,21 @@ export default function BankSmsScreen() {
 
           <TransactionHistorySection
             transactions={transactions}
-            selectedSenders={selectedSenders}
             copiedTxRecordId={copiedTxRecordId}
+            emptyStatusTitle={emptyStatusTitle}
+            emptyStatusDescription={emptyStatusDescription}
             onCopyTxId={(tx) => void handleCopyTxId(tx)}
             onSelectTransaction={(tx) => setSelectedTxModal(tx)}
           />
         </div>
       )}
 
-      {/* TAB 2: BANK / SENDER SELECTION */}
-      {activeTab === "senders" && (
-        <SenderManagerSection
-          selectedSenders={selectedSenders}
-          inboxScan={inboxScan}
-          readSmsPermission={permissions.readSms}
-          isNative={isNative}
-          isScanningInbox={isScanningInbox}
-          onScanInboxSenders={() => void handleScanInboxSenders()}
-          onRequestPermissions={() => void handleRequestPermissions()}
-          onOpenAppSettings={() => void openDeviceAppSettings()}
-          onAddOrUpdateSender={handleAddOrUpdateSender}
-          onDeleteSender={handleDeleteSender}
-        />
-      )}
-
-      {/* TAB 3: CURRENCY-SEPARATED STATISTICS */}
+      {/* TAB 2: CURRENCY-SEPARATED STATISTICS */}
       {activeTab === "stats" && (
-        <BankSmsStatsSection
-          transactions={transactions}
-          selectedSenders={selectedSenders}
-        />
+        <BankSmsStatsSection transactions={transactions} />
       )}
 
-      {/* TAB 4: OTP DETECTOR + CONFIGURABLE RULES + LOCAL ANALYZER */}
+      {/* TAB 3: OTP DETECTOR + CONFIGURABLE RULES + LOCAL OFFLINE ANALYZER */}
       {activeTab === "otp_rules" && (
         <div className="space-y-5">
           <OtpDetectorSection
@@ -897,7 +853,7 @@ export default function BankSmsScreen() {
             )}
           </section>
 
-          {/* Compliant Local-Only SMS Input / Test Analyzer */}
+          {/* Offline Local-Only SMS Classifier & Analyzer */}
           <section className="bg-surface-variant/20 border border-outline/10 rounded-3xl overflow-hidden">
             <button
               type="button"
@@ -918,14 +874,14 @@ export default function BankSmsScreen() {
                   type="text"
                   value={localSender}
                   onChange={(e) => setLocalSender(e.target.value)}
-                  placeholder="Selected sender (e.g. ALRAJHI)"
+                  placeholder="SMS sender (e.g. ALRAJHI, bKash, +966...)"
                   className="w-full px-3 py-2 rounded-xl bg-surface border border-outline/20 text-xs text-on-surface"
                 />
                 <textarea
                   rows={3}
                   value={localBody}
                   onChange={(e) => setLocalBody(e.target.value)}
-                  placeholder="Paste bank SMS text to extract locally..."
+                  placeholder="Paste English or Arabic bank SMS to classify locally..."
                   className="w-full px-3 py-2 rounded-xl bg-surface border border-outline/20 text-xs text-on-surface"
                 />
                 <button
@@ -933,7 +889,7 @@ export default function BankSmsScreen() {
                   onClick={() => void handleRunLocalAnalyze()}
                   className="w-full min-h-[42px] px-4 py-2 rounded-xl bg-primary text-on-primary text-xs font-bold active:scale-95 transition-all"
                 >
-                  Process SMS Locally
+                  Classify & Extract Locally
                 </button>
                 {localStatus && (
                   <p className="text-[11px] font-medium text-on-surface-variant">

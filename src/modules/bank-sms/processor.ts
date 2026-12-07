@@ -1,11 +1,11 @@
 import { BankSmsRepository } from "./database";
 import {
-  createSmsFingerprint,
-  parseBankSmsWithSenders,
+  createCandidateSmsFingerprints,
+  normalizeSenderAddress,
+  parseBankSmsAutomatically,
   SmsDeduplicator,
 } from "./parser";
 import {
-  BankSenderRecord,
   BankSmsMessage,
   BankTransactionRecord,
   DetectedOtp,
@@ -21,7 +21,6 @@ export type ClipboardCopyAdapter = (
 
 export interface ProcessBankSmsParams {
   message: BankSmsMessage;
-  selectedSenders: BankSenderRecord[];
   patterns: SmsPatternRule[];
   deduplicator: SmsDeduplicator;
   repository: BankSmsRepository;
@@ -35,20 +34,34 @@ function makeRecordId(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
+async function isDuplicateAcrossCandidates(
+  candidates: string[],
+  deduplicator: SmsDeduplicator,
+  repository: BankSmsRepository
+): Promise<boolean> {
+  if (deduplicator.hasProcessed(candidates)) {
+    return true;
+  }
+  const checks = await Promise.all(
+    candidates.map((fp) => repository.hasFingerprint(fp))
+  );
+  return checks.some(Boolean);
+}
+
 /**
- * Isolated Bank SMS processor:
+ * Isolated Automatic Bank SMS processor:
+ * - Requires NO manual sender selection or registration
  * - Enforces permission grant
- * - Enforces selected-sender filtering
- * - Enforces persistent + in-memory duplicate blocking
+ * - Classifies messages locally with confidence scoring (High / Medium / Low)
+ * - Enforces persistent + in-memory duplicate blocking across historical & live incoming SMS
  * - Persists extracted Transaction fields locally (never storing OTPs)
- * - Auto-copies Transaction ID ONLY when enabled (incoming/manual), NEVER OTPs
+ * - Auto-copies Transaction ID ONLY when enabled on live/manual non-OTP transactions, NEVER OTPs
  */
 export async function processBankSmsMessage(
   params: ProcessBankSmsParams
 ): Promise<SmsProcessOutcome> {
   const {
     message,
-    selectedSenders,
     patterns,
     deduplicator,
     repository,
@@ -58,23 +71,28 @@ export async function processBankSmsMessage(
     copyToClipboard,
   } = params;
 
-  const fingerprint = createSmsFingerprint(message);
+  const candidateFingerprints = createCandidateSmsFingerprints(message);
+  const fingerprint = candidateFingerprints[0];
+  const parsed = parseBankSmsAutomatically(message, patterns);
 
   if (!permissionGranted) {
     return {
       status: "permission_denied",
       fingerprint,
+      classification: parsed.classification,
       transaction: null,
       otp: null,
     };
   }
 
-  // Parse and match against user-selected senders first
-  const parsed = parseBankSmsWithSenders(message, selectedSenders, patterns);
-  if (!parsed.matchedSender) {
+  if (
+    parsed.classification.category === "unrelated" ||
+    parsed.classification.confidence === "low"
+  ) {
     return {
-      status: "ignored_unselected_sender",
+      status: "ignored_unrelated",
       fingerprint,
+      classification: parsed.classification,
       transaction: null,
       otp: null,
     };
@@ -86,17 +104,19 @@ export async function processBankSmsMessage(
     return {
       status: "ignored_no_match",
       fingerprint,
+      classification: parsed.classification,
       transaction: null,
       otp: null,
     };
   }
 
-  // Duplicate check (both in-memory fast guard & persistent repository guard)
-  if (deduplicator.hasProcessed(fingerprint) || (await repository.hasFingerprint(fingerprint))) {
+  // Duplicate check across both in-memory guard & persistent DB (covering ±60s clock drift)
+  if (await isDuplicateAcrossCandidates(candidateFingerprints, deduplicator, repository)) {
     deduplicator.markProcessed(fingerprint);
     return {
       status: "duplicate",
       fingerprint,
+      classification: parsed.classification,
       transaction: null,
       otp: null,
     };
@@ -105,11 +125,9 @@ export async function processBankSmsMessage(
   deduplicator.markProcessed(fingerprint);
   await repository.markFingerprint(fingerprint, Date.now());
 
+  const senderKey = normalizeSenderAddress(message.sender) || "auto-bank";
   const senderDisplay =
-    parsed.matchedSender.customDisplayName.trim() ||
-    parsed.matchedSender.address ||
-    message.sender.trim() ||
-    "Bank";
+    parsed.classification.inferredBankName || message.sender.trim() || "Bank";
 
   let savedTransaction: BankTransactionRecord | null = null;
   if (parsed.transaction) {
@@ -123,10 +141,15 @@ export async function processBankSmsMessage(
     }
 
     const now = Date.now();
+    const recordConfidence: "high" | "medium" =
+      parsed.classification.confidence === "medium" ? "medium" : "high";
+    const needsReview =
+      recordConfidence === "medium" || parsed.transaction.needsReview;
+
     const record: BankTransactionRecord = {
       id: makeRecordId("tx"),
-      senderId: parsed.matchedSender.id,
-      senderAddress: parsed.transaction.senderAddress || parsed.matchedSender.address,
+      senderId: senderKey,
+      senderAddress: parsed.transaction.senderAddress || message.sender.trim(),
       senderName: senderDisplay,
       transactionName: parsed.transaction.transactionName,
       transactionId: parsed.transaction.transactionId,
@@ -141,7 +164,9 @@ export async function processBankSmsMessage(
       description: parsed.transaction.description,
       availableBalance: parsed.transaction.availableBalance,
       balanceCurrency: parsed.transaction.balanceCurrency,
-      needsReview: parsed.transaction.needsReview,
+      confidence: recordConfidence,
+      classificationReasons: parsed.classification.reasons,
+      needsReview,
       uncertainFields: parsed.transaction.uncertainFields,
       copyStatus,
       source,
@@ -168,18 +193,18 @@ export async function processBankSmsMessage(
   return {
     status: "processed",
     fingerprint,
+    classification: parsed.classification,
     transaction: savedTransaction,
     otp: otpResult,
   };
 }
 
 /**
- * Imports historical SMS messages strictly from selected senders into local transaction DB
- * without overwriting the clipboard.
+ * Automatically scans historical Inbox messages locally without requiring manual sender selection,
+ * classifying banking transactions, ignoring personal chat/noise, and never clobbering clipboard.
  */
 export async function importHistoricalBankSmsBatch(params: {
   messages: BankSmsMessage[];
-  selectedSenders: BankSenderRecord[];
   patterns: SmsPatternRule[];
   deduplicator: SmsDeduplicator;
   repository: BankSmsRepository;
@@ -187,19 +212,20 @@ export async function importHistoricalBankSmsBatch(params: {
   copyToClipboard: ClipboardCopyAdapter;
 }): Promise<HistoricalImportSummary> {
   let imported = 0;
+  let reviewCount = 0;
   let duplicatesSkipped = 0;
-  let ignoredNonTransaction = 0;
+  let ignoredUnrelated = 0;
+  let ignoredOtpOnly = 0;
 
   for (const msg of params.messages) {
     const outcome = await processBankSmsMessage({
       message: msg,
-      selectedSenders: params.selectedSenders,
       patterns: params.patterns,
       deduplicator: params.deduplicator,
       repository: params.repository,
       permissionGranted: params.permissionGranted,
       source: "historical",
-      autoCopyTransactionId: false, // Historical bulk import never clobbers clipboard
+      autoCopyTransactionId: false, // Historical bulk scan never clobbers clipboard
       copyToClipboard: params.copyToClipboard,
     });
 
@@ -207,15 +233,25 @@ export async function importHistoricalBankSmsBatch(params: {
       duplicatesSkipped += 1;
     } else if (outcome.status === "processed" && outcome.transaction) {
       imported += 1;
+      if (outcome.transaction.needsReview || outcome.transaction.confidence === "medium") {
+        reviewCount += 1;
+      }
+    } else if (
+      outcome.status === "ignored_no_match" &&
+      outcome.classification.category === "otp"
+    ) {
+      ignoredOtpOnly += 1;
     } else {
-      ignoredNonTransaction += 1;
+      ignoredUnrelated += 1;
     }
   }
 
   return {
     scanned: params.messages.length,
     imported,
+    reviewCount,
     duplicatesSkipped,
-    ignoredNonTransaction,
+    ignoredUnrelated,
+    ignoredOtpOnly,
   };
 }

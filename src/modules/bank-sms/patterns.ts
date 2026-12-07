@@ -38,6 +38,14 @@ export const DEFAULT_TX_PATTERN_RULES: SmsPatternRule[] = [
     flags: "i",
     enabled: true,
   },
+  {
+    id: "arabic-ref",
+    label: "Arabic Reference (مرجع / رقم العملية)",
+    pattern:
+      "(?:رقم\\s*(?:العملية|المرجع|الحوالة)|المرجع|مرجع)\\s*[:#\\-]?\\s*([A-Z0-9][A-Z0-9\\-]{4,31})",
+    flags: "iu",
+    enabled: true,
+  },
 ];
 
 export function cloneDefaultPatterns(): SmsPatternRule[] {
@@ -103,7 +111,15 @@ export function loadSavedTxPatterns(): SmsPatternRule[] {
         enabled: typeof item.enabled === "boolean" ? item.enabled : true,
         isCustom: Boolean(item.isCustom),
       }));
-    return sanitized.length > 0 ? sanitized : cloneDefaultPatterns();
+    if (sanitized.length === 0) return cloneDefaultPatterns();
+
+    const existingIds = new Set(sanitized.map((r) => r.id));
+    for (const defRule of DEFAULT_TX_PATTERN_RULES) {
+      if (!existingIds.has(defRule.id)) {
+        sanitized.push({ ...defRule });
+      }
+    }
+    return sanitized;
   } catch {
     return cloneDefaultPatterns();
   }

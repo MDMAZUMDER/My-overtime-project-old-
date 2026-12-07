@@ -2,6 +2,7 @@ import { Capacitor, PluginListenerHandle, registerPlugin } from "@capacitor/core
 import {
   BankSmsMessage,
   InboxScanResult,
+  InboxScanStatus,
   SmsPermissionsBundle,
 } from "./types";
 
@@ -14,11 +15,15 @@ export interface BankSmsNativePlugin {
   listSmsSenders(options?: {
     limit?: number;
   }): Promise<InboxScanResult>;
-  readHistoricalSms(options: {
-    senders: string[];
+  readHistoricalSms(options?: {
+    senders?: string[];
     sinceTimestamp?: number;
     limit?: number;
-  }): Promise<{ messages: BankSmsMessage[] }>;
+  }): Promise<{
+    status?: InboxScanStatus;
+    totalRecords?: number;
+    messages: BankSmsMessage[];
+  }>;
   startListening(): Promise<{ listening: boolean }>;
   stopListening(): Promise<{ listening: boolean }>;
   copyToClipboard(options: {
@@ -115,6 +120,44 @@ export async function fetchInboxSendersResult(
       totalRecords: 0,
       missingAddressCount: 0,
       senders: [],
+    };
+  }
+}
+
+export async function readAllInboxMessages(options?: {
+  sinceTimestamp?: number;
+  limit?: number;
+}): Promise<{
+  status: InboxScanStatus;
+  totalRecords: number;
+  messages: BankSmsMessage[];
+}> {
+  if (!Capacitor.isNativePlatform()) {
+    return {
+      status: "web_unsupported",
+      totalRecords: 0,
+      messages: [],
+    };
+  }
+  try {
+    const res = await BankSmsNative.readHistoricalSms({
+      senders: [],
+      sinceTimestamp: options?.sinceTimestamp,
+      limit: options?.limit ?? 800,
+    });
+    const messages = Array.isArray(res.messages) ? res.messages : [];
+    const totalRecords =
+      typeof res.totalRecords === "number" ? res.totalRecords : messages.length;
+    return {
+      status: res.status || (totalRecords === 0 ? "empty_inbox" : "loaded"),
+      totalRecords,
+      messages,
+    };
+  } catch {
+    return {
+      status: "query_failed",
+      totalRecords: 0,
+      messages: [],
     };
   }
 }

@@ -88,6 +88,7 @@ export function TransactionDetailModal({
       availableBalance: safeBalance,
       balanceCurrency: safeBalance !== null ? cleanCurrency || transaction.balanceCurrency : "",
       description: description.trim(),
+      confidence: "high",
       needsReview: nextUncertain.length > 0,
       uncertainFields: nextUncertain,
       updatedAt: Date.now(),

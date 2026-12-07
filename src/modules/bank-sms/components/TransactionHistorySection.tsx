@@ -10,30 +10,46 @@ import {
   Search,
 } from "lucide-react";
 import { cn } from "../../../lib/utils";
-import { filterTransactionsByCriteria } from "../stats";
-import { BankSenderRecord, BankTransactionRecord } from "../types";
+import { deriveDetectedSenders, filterTransactionsByCriteria } from "../stats";
+import { BankTransactionRecord } from "../types";
 
 interface TransactionHistorySectionProps {
   transactions: BankTransactionRecord[];
-  selectedSenders: BankSenderRecord[];
   copiedTxRecordId: string | null;
+  emptyStatusTitle?: string;
+  emptyStatusDescription?: string;
   onCopyTxId: (tx: BankTransactionRecord) => void;
   onSelectTransaction: (tx: BankTransactionRecord) => void;
 }
 
 export function TransactionHistorySection({
   transactions,
-  selectedSenders,
   copiedTxRecordId,
+  emptyStatusTitle,
+  emptyStatusDescription,
   onCopyTxId,
   onSelectTransaction,
 }: TransactionHistorySectionProps) {
-  const [direction, setDirection] = useState<"all" | "received" | "sent" | "payment">("all");
+  const [direction, setDirection] = useState<
+    "all" | "received" | "sent" | "payment" | "review"
+  >("all");
   const [senderId, setSenderId] = useState<string>("all");
   const [startDate, setStartDate] = useState<string>("");
   const [endDate, setEndDate] = useState<string>("");
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [sortOrder, setSortOrder] = useState<"newest" | "oldest">("newest");
+
+  const detectedSenders = useMemo(
+    () => deriveDetectedSenders(transactions),
+    [transactions]
+  );
+
+  const reviewCount = useMemo(
+    () =>
+      transactions.filter((t) => t.needsReview || t.confidence === "medium")
+        .length,
+    [transactions]
+  );
 
   const filtered = useMemo(
     () =>
@@ -50,24 +66,32 @@ export function TransactionHistorySection({
 
   return (
     <section className="space-y-4">
-      {/* Direction Segmented Filter + Sort */}
+      {/* Direction Segmented Filter + Review Tab + Sort */}
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center bg-surface-variant/50 p-1 rounded-xl gap-1 overflow-x-auto">
-          {(["all", "received", "sent", "payment"] as const).map((tab) => (
-            <button
-              key={tab}
-              type="button"
-              onClick={() => setDirection(tab)}
-              className={cn(
-                "px-3 py-1.5 rounded-lg text-xs font-bold capitalize whitespace-nowrap transition-colors",
-                direction === tab
-                  ? "bg-surface text-on-surface shadow-sm"
-                  : "text-on-surface-variant"
-              )}
-            >
-              {tab === "all" ? "All" : tab === "payment" ? "Payments" : tab}
-            </button>
-          ))}
+          {(["all", "received", "sent", "payment", "review"] as const).map(
+            (tab) => (
+              <button
+                key={tab}
+                type="button"
+                onClick={() => setDirection(tab)}
+                className={cn(
+                  "px-2.5 py-1.5 rounded-lg text-xs font-bold capitalize whitespace-nowrap transition-colors",
+                  direction === tab
+                    ? "bg-surface text-on-surface shadow-sm"
+                    : "text-on-surface-variant"
+                )}
+              >
+                {tab === "all"
+                  ? "All"
+                  : tab === "payment"
+                    ? "Payments"
+                    : tab === "review"
+                      ? `Review (${reviewCount})`
+                      : tab}
+              </button>
+            )
+          )}
         </div>
 
         <button
@@ -82,7 +106,7 @@ export function TransactionHistorySection({
         </button>
       </div>
 
-      {/* Search & Sender/Date Filters */}
+      {/* Search & Auto-Detected Bank / Date Filters */}
       <div className="bg-surface-variant/30 border border-outline/10 p-3.5 rounded-2xl space-y-2.5">
         <div className="relative">
           <Search className="w-4 h-4 text-on-surface-variant/60 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -90,7 +114,7 @@ export function TransactionHistorySection({
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search by transaction name, bank, or TrxID..."
+            placeholder="Search by transaction name, bank, account, or TrxID..."
             className="w-full pl-9 pr-3 py-2 rounded-xl bg-surface border border-outline/20 text-xs text-on-surface"
           />
         </div>
@@ -99,13 +123,13 @@ export function TransactionHistorySection({
           <select
             value={senderId}
             onChange={(e) => setSenderId(e.target.value)}
-            aria-label="Filter transactions by sender"
+            aria-label="Filter transactions by detected bank"
             className="px-3 py-2 rounded-xl bg-surface border border-outline/20 text-xs text-on-surface"
           >
-            <option value="all">All Senders</option>
-            {selectedSenders.map((s) => (
+            <option value="all">All Detected Banks ({detectedSenders.length})</option>
+            {detectedSenders.map((s) => (
               <option key={s.id} value={s.id}>
-                {s.customDisplayName}
+                {s.label}
               </option>
             ))}
           </select>
@@ -137,7 +161,9 @@ export function TransactionHistorySection({
             const amountText =
               tx.amount !== null
                 ? `${isReceived ? "+" : isOutgoing ? "-" : ""}${tx.amount.toFixed(2)}${tx.currency ? ` ${tx.currency}` : ""}`
-                : "Amount missing";
+                : tx.availableBalance !== null
+                  ? `Bal: ${tx.availableBalance.toFixed(2)}${tx.balanceCurrency ? ` ${tx.balanceCurrency}` : ""}`
+                  : "Amount missing";
 
             return (
               <div
@@ -207,14 +233,15 @@ export function TransactionHistorySection({
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-outline/10 text-[11px] text-on-surface-variant">
                   <div className="flex flex-wrap items-center gap-2 min-w-0">
                     <span className="tabular-nums">
-                      {[tx.dateISO, tx.time24].filter(Boolean).join(" ") || "Date unknown"}
+                      {[tx.dateISO, tx.time24].filter(Boolean).join(" ") ||
+                        "Date unknown"}
                     </span>
                     {tx.transactionId && (
                       <span className="font-mono text-on-surface font-semibold truncate max-w-[160px]">
                         #{tx.transactionId}
                       </span>
                     )}
-                    {tx.needsReview && (
+                    {(tx.needsReview || tx.confidence === "medium") && (
                       <span className="inline-flex items-center gap-1 text-amber-600 dark:text-amber-400 font-bold">
                         <AlertTriangle className="w-3 h-3" />
                         <span>Review</span>
@@ -251,11 +278,16 @@ export function TransactionHistorySection({
         </div>
       ) : (
         <div className="bg-surface-variant/20 border border-dashed border-outline/25 rounded-3xl p-8 text-center space-y-1">
-          <p className="text-sm font-bold text-on-surface opacity-70">
-            No matching transactions found
+          <p className="text-sm font-bold text-on-surface opacity-75">
+            {transactions.length === 0
+              ? emptyStatusTitle || "No banking SMS detected yet"
+              : "No matching transactions for current filters"}
           </p>
-          <p className="text-xs text-on-surface-variant opacity-60">
-            Select bank senders and import historical SMS or wait for incoming bank messages.
+          <p className="text-xs text-on-surface-variant opacity-65">
+            {transactions.length === 0
+              ? emptyStatusDescription ||
+                "Banking and financial SMS in your Inbox will appear here automatically once READ_SMS is granted, or paste a message in the Local Analyzer."
+              : "Try clearing search, date, or direction filters."}
           </p>
         </div>
       )}

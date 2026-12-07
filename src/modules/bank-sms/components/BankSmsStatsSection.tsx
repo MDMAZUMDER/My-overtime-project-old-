@@ -1,20 +1,23 @@
 import { useMemo, useState } from "react";
 import { ArrowDownLeft, ArrowUpRight, BarChart3, Scale } from "lucide-react";
-import { calculateBankSmsStatistics } from "../stats";
-import { BankSenderRecord, BankTransactionRecord } from "../types";
+import { calculateBankSmsStatistics, deriveDetectedSenders } from "../stats";
+import { BankTransactionRecord } from "../types";
 
 interface BankSmsStatsSectionProps {
   transactions: BankTransactionRecord[];
-  selectedSenders: BankSenderRecord[];
 }
 
 export function BankSmsStatsSection({
   transactions,
-  selectedSenders,
 }: BankSmsStatsSectionProps) {
   const [senderId, setSenderId] = useState<string>("all");
   const [startDate, setStartDate] = useState<string>("");
   const [endDate, setEndDate] = useState<string>("");
+
+  const detectedSenders = useMemo(
+    () => deriveDetectedSenders(transactions),
+    [transactions]
+  );
 
   const stats = useMemo(
     () =>
@@ -62,13 +65,13 @@ export function BankSmsStatsSection({
         <select
           value={senderId}
           onChange={(e) => setSenderId(e.target.value)}
-          aria-label="Filter statistics by bank sender"
+          aria-label="Filter statistics by detected bank"
           className="px-3 py-2 rounded-xl bg-surface border border-outline/20 text-xs text-on-surface"
         >
-          <option value="all">All Senders</option>
-          {selectedSenders.map((s) => (
+          <option value="all">All Detected Banks ({detectedSenders.length})</option>
+          {detectedSenders.map((s) => (
             <option key={s.id} value={s.id}>
-              {s.customDisplayName}
+              {s.label}
             </option>
           ))}
         </select>
@@ -103,7 +106,8 @@ export function BankSmsStatsSection({
                   {row.currency}
                 </span>
                 <span className="text-[11px] text-on-surface-variant font-medium">
-                  {row.transactionCount} transaction{row.transactionCount === 1 ? "" : "s"}
+                  {row.transactionCount} transaction
+                  {row.transactionCount === 1 ? "" : "s"}
                 </span>
               </div>
 
@@ -114,7 +118,11 @@ export function BankSmsStatsSection({
                     <span>Received</span>
                   </div>
                   <p className="text-sm font-bold text-emerald-700 dark:text-emerald-300 tabular-nums">
-                    +{row.totalReceived.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    +
+                    {row.totalReceived.toLocaleString(undefined, {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    })}
                   </p>
                 </div>
 
@@ -124,7 +132,11 @@ export function BankSmsStatsSection({
                     <span>Sent / Pay</span>
                   </div>
                   <p className="text-sm font-bold text-red-700 dark:text-red-300 tabular-nums">
-                    -{row.totalSent.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    -
+                    {row.totalSent.toLocaleString(undefined, {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    })}
                   </p>
                 </div>
 
@@ -135,7 +147,10 @@ export function BankSmsStatsSection({
                   </div>
                   <p className="text-sm font-bold text-on-surface tabular-nums">
                     {row.netAmount >= 0 ? "+" : ""}
-                    {row.netAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    {row.netAmount.toLocaleString(undefined, {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    })}
                   </p>
                 </div>
               </div>
@@ -145,7 +160,7 @@ export function BankSmsStatsSection({
       ) : (
         <div className="bg-surface/60 border border-dashed border-outline/20 rounded-2xl p-5 text-center">
           <p className="text-xs font-semibold text-on-surface opacity-70">
-            No matching transactions for statistics
+            No banking transactions available for statistics yet
           </p>
         </div>
       )}

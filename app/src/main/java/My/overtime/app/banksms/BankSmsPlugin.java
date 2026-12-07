@@ -289,48 +289,42 @@ public class BankSmsPlugin extends Plugin {
     }
 
     /**
-     * Reads historical Inbox SMS strictly belonging to user-selected senders on an IO background thread.
+     * Reads historical Inbox SMS on an IO background thread.
+     * Supports automatic full-Inbox scanning (when senders is empty or omitted) as well as optional filtering.
      * Requires READ_SMS permission. Never persists or logs SMS bodies.
      */
     @PluginMethod
     public void readHistoricalSms(PluginCall call) {
         if (!isReadGranted()) {
-            call.reject("READ_SMS permission is required for historical SMS import.");
+            JSObject denied = new JSObject();
+            denied.put("status", "permission_denied");
+            denied.put("totalRecords", 0);
+            denied.put("messages", new JSArray());
+            call.resolve(denied);
             return;
         }
 
         JSArray requestedSenders = call.getArray("senders");
-        if (requestedSenders == null || requestedSenders.length() == 0) {
-            JSObject empty = new JSObject();
-            empty.put("messages", new JSArray());
-            call.resolve(empty);
-            return;
-        }
-
         final Set<String> allowedKeys = new HashSet<>();
-        for (int i = 0; i < requestedSenders.length(); i++) {
-            try {
-                String raw = requestedSenders.getString(i);
-                String norm = normalizeSenderKey(raw);
-                if (!norm.isEmpty()) {
-                    allowedKeys.add(norm);
+        if (requestedSenders != null) {
+            for (int i = 0; i < requestedSenders.length(); i++) {
+                try {
+                    String raw = requestedSenders.getString(i);
+                    String norm = normalizeSenderKey(raw);
+                    if (!norm.isEmpty()) {
+                        allowedKeys.add(norm);
+                    }
+                } catch (Exception ignored) {
+                    // Skip invalid entries
                 }
-            } catch (Exception ignored) {
-                // Skip invalid entries
             }
         }
-
-        if (allowedKeys.isEmpty()) {
-            JSObject empty = new JSObject();
-            empty.put("messages", new JSArray());
-            call.resolve(empty);
-            return;
-        }
+        final boolean filterBySenders = !allowedKeys.isEmpty();
 
         Long sinceObj = call.getLong("sinceTimestamp", 0L);
         final long sinceTimestamp = sinceObj != null ? sinceObj : 0L;
-        Integer maxObj = call.getInt("limit", 250);
-        final int maxMatches = (maxObj != null && maxObj > 0 && maxObj <= 500) ? maxObj : 250;
+        Integer maxObj = call.getInt("limit", 800);
+        final int maxMatches = (maxObj != null && maxObj > 0 && maxObj <= 2500) ? maxObj : 800;
         final ContentResolver resolver = getContext().getApplicationContext().getContentResolver();
 
         ioExecutor.execute(() -> {
@@ -345,6 +339,7 @@ public class BankSmsPlugin extends Plugin {
             String[] selectionArgs = sinceTimestamp > 0 ? new String[] { String.valueOf(sinceTimestamp) } : null;
 
             JSArray messagesArray = new JSArray();
+            int totalRecords = 0;
             try (Cursor cursor = resolver.query(
                 SMS_INBOX_URI,
                 projection,
@@ -353,50 +348,60 @@ public class BankSmsPlugin extends Plugin {
                 Telephony.Sms.DATE + " DESC"
             )) {
                 if (cursor == null) {
-                    call.reject("Inbox query returned null cursor.");
+                    JSObject failed = new JSObject();
+                    failed.put("status", "query_failed");
+                    failed.put("totalRecords", 0);
+                    failed.put("messages", new JSArray());
+                    call.resolve(failed);
                     return;
                 }
 
-                int idIdx = cursor.getColumnIndex(Telephony.Sms._ID);
                 int addrIdx = cursor.getColumnIndex(Telephony.Sms.ADDRESS);
                 int bodyIdx = cursor.getColumnIndex(Telephony.Sms.BODY);
                 int dateIdx = cursor.getColumnIndex(Telephony.Sms.DATE);
 
-                int scanned = 0;
-                while (cursor.moveToNext() && messagesArray.length() < maxMatches && scanned < 2000) {
-                    scanned++;
+                int scanCap = Math.max(maxMatches * 2, 2000);
+                while (cursor.moveToNext() && messagesArray.length() < maxMatches && totalRecords < scanCap) {
+                    totalRecords++;
                     if (addrIdx < 0 || bodyIdx < 0) continue;
 
                     String sender = cursor.getString(addrIdx);
                     String body = cursor.getString(bodyIdx);
-                    if (sender == null || body == null) continue;
-
-                    if (!matchesAllowedSender(sender, allowedKeys)) {
+                    if (sender == null || body == null || sender.trim().isEmpty() || body.trim().isEmpty()) {
                         continue;
                     }
 
-                    long msgIdNum = idIdx >= 0 ? cursor.getLong(idIdx) : 0L;
+                    if (filterBySenders && !matchesAllowedSender(sender, allowedKeys)) {
+                        continue;
+                    }
+
                     long msgDate = dateIdx >= 0 ? cursor.getLong(dateIdx) : System.currentTimeMillis();
 
                     JSObject item = new JSObject();
                     item.put("sender", sender.trim());
                     item.put("body", body);
                     item.put("timestamp", msgDate);
-                    item.put(
-                        "messageId",
-                        computeDigest("hist|" + msgIdNum + "|" + sender.trim() + "|" + msgDate + "|" + body)
-                    );
                     messagesArray.put(item);
                 }
             } catch (SecurityException se) {
-                call.reject("SMS read permission denied by Android.");
+                JSObject denied = new JSObject();
+                denied.put("status", "permission_denied");
+                denied.put("totalRecords", 0);
+                denied.put("messages", new JSArray());
+                call.resolve(denied);
                 return;
             } catch (Exception e) {
-                call.reject("Failed to read historical SMS messages.");
+                JSObject failed = new JSObject();
+                failed.put("status", "query_failed");
+                failed.put("totalRecords", 0);
+                failed.put("messages", new JSArray());
+                call.resolve(failed);
                 return;
             }
 
             JSObject result = new JSObject();
+            result.put("status", totalRecords == 0 ? "empty_inbox" : "loaded");
+            result.put("totalRecords", totalRecords);
             result.put("messages", messagesArray);
             call.resolve(result);
         });
@@ -506,10 +511,9 @@ public class BankSmsPlugin extends Plugin {
                 }
 
                 final JSObject payload = new JSObject();
-                payload.put("sender", sender);
+                payload.put("sender", sender.trim());
                 payload.put("body", bodyText);
                 payload.put("timestamp", timestamp);
-                payload.put("messageId", computeDigest(sender + "|" + timestamp + "|" + bodyText));
 
                 mainHandler.post(() -> notifyListeners("smsReceived", payload, true));
             }

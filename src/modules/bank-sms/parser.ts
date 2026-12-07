@@ -1,6 +1,6 @@
 import { compileTxPattern } from "./patterns";
+import { classifyBankSms } from "./classifier";
 import {
-  BankSenderRecord,
   BankSmsMessage,
   ParsedBankSmsResult,
   ParsedTransactionFields,
@@ -11,37 +11,61 @@ import {
 const OTP_PATTERNS: RegExp[] = [
   /(?:OTP|one[- ]time\s*(?:password|passcode|pin|code)|verification\s*code|security\s*code|login\s*code|3D[- ]?Secure|TAC|MADA\s*code|passcode)[^\d\n]{0,35}?\b(\d{4,8})\b/i,
   /\b(\d{4,8})\b[^\d\n]{0,28}?\bis\s+your\s+(?:OTP|one[- ]time\s*(?:password|passcode|pin|code)|verification\s*code|security\s*code|TAC|PIN)\b/i,
-  /(?:كود|رمز(?:\s+التحقق|\s+الأمان|\s+الدخول)?|أو\s*تي\s*بي)[^\d\n]{0,25}?\b(\d{4,8})\b/i,
+  /(?:كود|رمز(?:\s+التحقق|\s+الأمان|\s+الدخول|\s+السري)?|أو\s*تي\s*بي)[^\d\n]{0,25}?\b(\d{4,8})\b/i,
 ];
 
 const CURRENCY_ALIASES: Record<string, string> = {
   SAR: "SAR",
   SR: "SAR",
   "ر.س": "SAR",
+  رس: "SAR",
+  ريال: "SAR",
+  "ريال سعودي": "SAR",
   BDT: "BDT",
   TK: "BDT",
   TAKA: "BDT",
   "৳": "BDT",
+  টাকা: "BDT",
   USD: "USD",
   $: "USD",
+  دولار: "USD",
   AED: "AED",
+  "د.إ": "AED",
+  درهم: "AED",
   INR: "INR",
   "₹": "INR",
   EUR: "EUR",
   "€": "EUR",
+  يورو: "EUR",
   GBP: "GBP",
   "£": "GBP",
   KWD: "KWD",
+  "د.ك": "KWD",
   QAR: "QAR",
+  "ر.ق": "QAR",
   OMR: "OMR",
+  "ر.ع": "OMR",
   BHD: "BHD",
+  "د.ب": "BHD",
+  EGP: "EGP",
+  "ج.م": "EGP",
+  جنيه: "EGP",
 };
 
 const CURRENCY_TOKEN =
-  "(?:SAR|SR|BDT|Tk|Taka|USD|AED|INR|EUR|GBP|KWD|QAR|OMR|BHD|ر\\.س|৳|\\$|€|£|₹)";
+  "(?:SAR|SR|BDT|Tk|Taka|USD|AED|INR|EUR|GBP|KWD|QAR|OMR|BHD|EGP|ريال\\s*سعودي|ريال|ر\\.س|رس|د\\.إ|درهم|د\\.ك|ر\\.ق|ر\\.ع|د\\.ب|ج\\.م|جنيه|دولار|يورو|টাকা|৳|\\$|€|£|₹)";
 
 const MASKED_CARD_OR_DATE_CONTEXT =
-  /(?:ending(?:\s+in|\s+with)?|card\s*(?:no|#)?|x{2,4}|[*]{2,4}|sar|bdt|usd|aed|inr)\s*$/i;
+  /(?:ending(?:\s+in|\s+with)?|card\s*(?:no|#)?|x{2,4}|[*]{2,4}|sar|bdt|usd|aed|inr|بطاق(?:ة|تك)|حساب)\s*$/i;
+
+export function normalizeArabicNumerals(input: string): string {
+  if (!input) return "";
+  return input
+    .replace(/[\u0660-\u0669]/g, (ch) => String(ch.charCodeAt(0) - 0x0660))
+    .replace(/[\u06f0-\u06f9]/g, (ch) => String(ch.charCodeAt(0) - 0x06f0))
+    .replace(/\u066b/g, ".")
+    .replace(/\u066c/g, ",");
+}
 
 export function normalizeSenderAddress(raw: string): string {
   const cleaned = (raw || "").trim().toLowerCase();
@@ -53,33 +77,17 @@ export function normalizeSenderAddress(raw: string): string {
   return `txt:${cleaned.replace(/\s+/g, " ")}`;
 }
 
-export function matchSelectedSender(
-  rawSender: string,
-  selectedSenders: BankSenderRecord[]
-): BankSenderRecord | null {
-  const targetKey = normalizeSenderAddress(rawSender);
-  if (!targetKey) return null;
-  for (const sender of selectedSenders) {
-    if (
-      sender.normalizedKey === targetKey ||
-      normalizeSenderAddress(sender.address) === targetKey
-    ) {
-      return sender;
-    }
-  }
-  return null;
-}
-
 function normalizeCurrency(raw?: string): string {
   if (!raw) return "";
-  const key = raw.trim().toUpperCase();
+  const trimmed = raw.replace(/\s+/g, " ").trim();
+  const key = trimmed.toUpperCase();
   if (CURRENCY_ALIASES[key]) return CURRENCY_ALIASES[key];
-  if (CURRENCY_ALIASES[raw.trim()]) return CURRENCY_ALIASES[raw.trim()];
+  if (CURRENCY_ALIASES[trimmed]) return CURRENCY_ALIASES[trimmed];
   return key;
 }
 
 function parseNumericAmount(raw: string): number | null {
-  const cleaned = raw.replace(/,/g, "").trim();
+  const cleaned = normalizeArabicNumerals(raw).replace(/,/g, "").trim();
   if (!cleaned) return null;
   const num = Number(cleaned);
   return Number.isFinite(num) && num >= 0 ? Math.round(num * 100) / 100 : null;
@@ -107,7 +115,8 @@ function isLikelyMoneyOrCardOrDate(
   return false;
 }
 
-export function extractOtp(body: string): string | null {
+export function extractOtp(rawBody: string): string | null {
+  const body = normalizeArabicNumerals(rawBody);
   for (const regex of OTP_PATTERNS) {
     const match = regex.exec(body);
     if (!match || !match[1]) continue;
@@ -123,9 +132,10 @@ export function extractOtp(body: string): string | null {
 }
 
 export function extractTransactionId(
-  body: string,
+  rawBody: string,
   patterns: SmsPatternRule[]
 ): { transactionId: string; patternLabel: string } | null {
+  const body = normalizeArabicNumerals(rawBody);
   for (const rule of patterns) {
     const regex = compileTxPattern(rule);
     if (!regex) continue;
@@ -142,7 +152,7 @@ export function extractTransactionId(
       Math.max(0, (match.index ?? 0) - 20),
       (match.index ?? 0) + 12
     );
-    if (/^\d{4,8}$/.test(candidate) && /\botp\b/i.test(contextBefore)) {
+    if (/^\d{4,8}$/.test(candidate) && /\b(?:otp|رمز)\b/i.test(contextBefore)) {
       continue;
     }
 
@@ -158,14 +168,15 @@ export function extractTransactionId(
  * Extracts available balance and returns both its value/currency AND the text span
  * so transaction amount parsing never confuses remaining balance with transaction amount.
  */
-function extractBalanceInfo(body: string): {
+export function extractBalanceInfo(rawBody: string): {
   availableBalance: number | null;
   balanceCurrency: string;
   span: [number, number] | null;
 } {
+  const body = normalizeArabicNumerals(rawBody);
   const patterns: RegExp[] = [
     new RegExp(
-      `(?:avail(?:able)?\\s*bal(?:ance)?|current\\s*bal(?:ance)?|new\\s*bal(?:ance)?|bal(?:ance)?|الرصيد(?:\\s*المتاح)?)\\s*[:\\-]?\\s*(${CURRENCY_TOKEN})?\\s*([0-9][0-9,]*(?:\\.\\d{1,2})?)\\s*(${CURRENCY_TOKEN})?`,
+      `(?:avail(?:able)?\\s*bal(?:ance)?|current\\s*bal(?:ance)?|new\\s*bal(?:ance)?|bal(?:ance)?|الرصيد(?:\\s*(?:المتاح|الحالي|المتبقي))?|رصيد(?:ك)?)\\s*[:\\-]?\\s*(${CURRENCY_TOKEN})?\\s*([0-9][0-9,]*(?:\\.\\d{1,2})?)\\s*(${CURRENCY_TOKEN})?`,
       "i"
     ),
   ];
@@ -188,16 +199,23 @@ function extractBalanceInfo(body: string): {
   return { availableBalance: null, balanceCurrency: "", span: null };
 }
 
-function stripBalanceSpan(body: string, span: [number, number] | null): string {
+export function stripBalanceSpan(
+  body: string,
+  span: [number, number] | null
+): string {
   if (!span) return body;
   return `${body.slice(0, span[0])} ${body.slice(span[1])}`;
 }
 
-function extractTransactionAmountAndCurrency(bodyWithoutBalance: string): {
+export function extractTransactionAmountAndCurrency(
+  rawBodyWithoutBalance: string
+): {
   amount: number | null;
   currency: string;
 } {
-  // 1. Currency before number: "SAR 450.00", "Tk 2,500.00", "$120.50"
+  const bodyWithoutBalance = normalizeArabicNumerals(rawBodyWithoutBalance);
+
+  // 1. Currency before number: "SAR 450.00", "Tk 2,500.00", "$120.50", "ر.س 150.00"
   const curBefore = new RegExp(
     `(?:^|[\\s:(])(${CURRENCY_TOKEN})\\s*([0-9][0-9,]*(?:\\.\\d{1,2})?)\\b`,
     "i"
@@ -210,9 +228,9 @@ function extractTransactionAmountAndCurrency(bodyWithoutBalance: string): {
     }
   }
 
-  // 2. Number followed by currency: "450.00 SAR", "2,500 BDT"
+  // 2. Number followed by currency: "450.00 SAR", "2,500 BDT", "250.00 ر.س", "1500 ريال"
   const curAfter = new RegExp(
-    `\\b([0-9][0-9,]*(?:\\.\\d{1,2})?)\\s*(${CURRENCY_TOKEN})(?:\\b|$|[.,])`,
+    `\\b([0-9][0-9,]*(?:\\.\\d{1,2})?)\\s*(${CURRENCY_TOKEN})(?=$|[\\s.,;:)\\]\\u0600-\\u06FF])`,
     "i"
   ).exec(bodyWithoutBalance);
   if (curAfter) {
@@ -223,10 +241,11 @@ function extractTransactionAmountAndCurrency(bodyWithoutBalance: string): {
     }
   }
 
-  // 3. Amount explicitly labeled without currency: "Amount: 350.00"
-  const labeledAmt = /(?:amount|amt|sum|value|مبلغ)\s*[:\-]?\s*([0-9][0-9,]*(?:\.\d{1,2})?)\b/i.exec(
-    bodyWithoutBalance
-  );
+  // 3. Amount explicitly labeled without currency: "Amount: 350.00" or "مبلغ 350.00"
+  const labeledAmt =
+    /(?:amount|amt|sum|value|مبلغ|بمبلغ)\s*[:\-]?\s*([0-9][0-9,]*(?:\.\d{1,2})?)\b/i.exec(
+      bodyWithoutBalance
+    );
   if (labeledAmt) {
     const val = parseNumericAmount(labeledAmt[1]);
     if (val !== null) {
@@ -242,32 +261,34 @@ export function classifyTransactionDirection(
 ): TransactionDirection {
   const text = body.toLowerCase();
 
-  // Credit / Received indicators
+  // Credit / Received indicators (English & Arabic)
   if (
-    /\b(credited|received|cash\s*in|deposit(?:ed)?|refund(?:ed)?|incoming\s*transfer|salary\s*credited|added\s*to\s*your|transfer\s*received)\b/i.test(
+    /\b(credited|received|cash\s*in|deposit(?:ed)?|refund(?:ed)?|incoming\s*transfer|salary\s*credited|added\s*to\s*your|transfer\s*received|inward)\b/i.test(
       text
     ) ||
-    /(?:إيداع|واردة|تم\s*استلام|إضافة\s*مبلغ)/.test(body)
+    /(?:إيداع|تم\s*إيداع|واردة|حوالة\s*واردة|تم\s*استلام|استلام|إضافة\s*مبلغ|إضافة\s*إلى|راتب)/.test(
+      body
+    )
   ) {
     return "received";
   }
 
-  // Purchase / POS / Bill Payment indicators
+  // Purchase / POS / Bill Payment indicators (English & Arabic)
   if (
-    /\b(purchase|pos\b|paid\s+to|payment\s+(?:of|to|made|successful|completed)|bill\s*pay(?:ment)?|sadad|checkout|merchant\s*payment)\b/i.test(
+    /\b(purchase|purchased|pos\b|paid\s+(?:to|at|for)|payment\s+(?:of|to|made|successful|completed)|bill\s*pay(?:ment)?|sadad|checkout|merchant\s*payment)\b/i.test(
       text
     ) ||
-    /(?:عملية\s*شراء|نقاط\s*البيع|سداد|دفع)/.test(body)
+    /(?:عملية\s*شراء|شراء|نقاط\s*البيع|سداد|دفع|مشتريات)/.test(body)
   ) {
     return "payment";
   }
 
-  // Debit / Sent / Withdrawal indicators
+  // Debit / Sent / Withdrawal indicators (English & Arabic)
   if (
-    /\b(debited|sent\s*(?:to)?|cash\s*out|withdraw(?:n|al)?|transferred\s*to|transfer\s*to|outgoing\s*transfer|deducted)\b/i.test(
+    /\b(debited|sent\s*(?:to)?|cash\s*out|withdraw(?:n|al)?|transferred\s*(?:to)?|transfer\s*to|outgoing\s*transfer|deducted)\b/i.test(
       text
     ) ||
-    /(?:خصم|حوالة\s*صادرة|تم\s*تحويل|سحب)/.test(body)
+    /(?:خصم|تم\s*خصم|حوالة\s*صادرة|تم\s*تحويل|تحويل\s*مبلغ|سحب)/.test(body)
   ) {
     return "sent";
   }
@@ -275,9 +296,10 @@ export function classifyTransactionDirection(
   return "unknown";
 }
 
-function extractMaskedAccount(body: string): string {
+function extractMaskedAccount(rawBody: string): string {
+  const body = normalizeArabicNumerals(rawBody);
   const explicitMatch =
-    /(?:a\/c|acct|account|card)\s*(?:no\.?|number|ending(?:\s+in|\s+with)?|#)?\s*[:\-]?\s*(?:[x*•\-]{1,12}\s*)?(\d{3,16})\b/i.exec(
+    /(?:a\/c|acct|account|card|حساب(?:ك)?|بطاق(?:ة|تك))\s*(?:no\.?|number|ending(?:\s+in|\s+with)?|#)?\s*[:\-]?\s*(?:[x*•\-]{1,12}\s*)?(\d{3,16})\b/i.exec(
       body
     ) || /(?:\*{2,}|x{2,})(\d{3,4})\b/i.exec(body);
 
@@ -292,10 +314,11 @@ function extractOptionalTransactionName(body: string): string {
     /(?:beneficiary|recipient|payee|merchant)\s*[:\-]\s*([A-Za-z][A-Za-z0-9 &.'\-]{1,40}?)(?=\s*(?:[.,;\n]|on\b|at\b|via\b|for\b|ref\b|trx|txn|amount|sar|bdt|usd|aed|inr|bal|$))/i,
     /(?:\bto|\bfrom)\s+([A-Z][A-Za-z0-9 &.'\-]{1,38}?)(?=\s*(?:[.,;\n]|on\b|via\b|for\b|ref\b|trx|txn|acct|a\/c|card|sar|bdt|usd|aed|inr|bal|$))/,
     /\bat\s+([A-Z][A-Za-z0-9 &'./\-]{1,38}?)(?=\s*(?:[.,;\n]|on\b|via\b|using\b|card\b|ref\b|trx|txn|sar|bdt|usd|aed|inr|bal|$))/,
+    /(?:لدى|إلى|الى|من)\s+([^\d\n,.;:]{2,36}?)(?=\s*(?:[.,;\n]|في\b|بمبلغ|عبر|بطاقة|بطاقتك|حساب|حسابك|الرصيد|رقم|مرجع|ر\.س|ريال|SAR|USD|$))/,
   ];
 
   const stopWords =
-    /^(your account|bank|account|a\/c|card|atm|pos|branch|app|online)$/i;
+    /^(your account|bank|account|a\/c|card|atm|pos|branch|app|online|حسابك|بطاقتك|مدى|الصراف|البنك|مصرف)$/i;
 
   for (const regex of candidates) {
     const m = regex.exec(body);
@@ -310,9 +333,10 @@ function extractOptionalTransactionName(body: string): string {
 }
 
 function extractDateAndTime(
-  body: string,
+  rawBody: string,
   fallbackTimestamp: number
 ): { dateISO: string; time24: string; timestamp: number } {
+  const body = normalizeArabicNumerals(rawBody);
   let dateISO = "";
   let time24 = "";
 
@@ -394,18 +418,19 @@ export function parseTransactionFromSms(
   patterns: SmsPatternRule[],
   extractedOtp: string | null
 ): ParsedTransactionFields | null {
-  const body = (message.body || "").trim();
-  if (!body) return null;
+  const rawBody = (message.body || "").trim();
+  if (!rawBody) return null;
+  const normalizedBody = normalizeArabicNumerals(rawBody);
 
-  const txMatch = extractTransactionId(body, patterns);
-  const balanceInfo = extractBalanceInfo(body);
-  const bodyNoBalance = stripBalanceSpan(body, balanceInfo.span);
+  const txMatch = extractTransactionId(normalizedBody, patterns);
+  const balanceInfo = extractBalanceInfo(normalizedBody);
+  const bodyNoBalance = stripBalanceSpan(normalizedBody, balanceInfo.span);
   const { amount, currency } = extractTransactionAmountAndCurrency(bodyNoBalance);
   const type = classifyTransactionDirection(bodyNoBalance);
-  const maskedAccount = extractMaskedAccount(body);
+  const maskedAccount = extractMaskedAccount(normalizedBody);
   const transactionName = extractOptionalTransactionName(bodyNoBalance);
   const { dateISO, time24, timestamp } = extractDateAndTime(
-    body,
+    normalizedBody,
     message.timestamp
   );
 
@@ -419,7 +444,6 @@ export function parseTransactionFromSms(
   if (!hasFinancialSignal) {
     return null;
   }
-  // If an OTP-only message happens to mention a bank ("Your SNB OTP is 123456 for login") with no amount & no TrxID, exclude from transaction history
   if (extractedOtp && amount === null && txMatch === null) {
     return null;
   }
@@ -448,7 +472,7 @@ export function parseTransactionFromSms(
     time24,
     timestamp,
     maskedAccount,
-    description: buildSanitizedDescription(body, extractedOtp),
+    description: buildSanitizedDescription(rawBody, extractedOtp),
     availableBalance: balanceInfo.availableBalance,
     balanceCurrency: resolvedBalanceCurrency,
     needsReview: uncertainFields.length > 0,
@@ -456,15 +480,17 @@ export function parseTransactionFromSms(
   };
 }
 
-export function parseBankSmsWithSenders(
+/**
+ * Fully automatic classification + extraction without requiring manual sender registration.
+ */
+export function parseBankSmsAutomatically(
   message: BankSmsMessage,
-  selectedSenders: BankSenderRecord[],
   patterns: SmsPatternRule[]
 ): ParsedBankSmsResult {
-  const matchedSender = matchSelectedSender(message.sender, selectedSenders);
-  if (!matchedSender) {
+  const classification = classifyBankSms(message, patterns);
+  if (classification.category === "unrelated" || classification.confidence === "low") {
     return {
-      matchedSender: null,
+      classification,
       hasTransactionData: false,
       transaction: null,
       otp: null,
@@ -472,20 +498,19 @@ export function parseBankSmsWithSenders(
   }
 
   const body = (message.body || "").trim();
-  if (!body) {
-    return {
-      matchedSender,
-      hasTransactionData: false,
-      transaction: null,
-      otp: null,
-    };
-  }
+  const otp =
+    classification.category === "otp" || classification.category === "transaction_and_otp"
+      ? extractOtp(body)
+      : null;
 
-  const otp = extractOtp(body);
-  const tx = parseTransactionFromSms(message, patterns, otp);
+  const tx =
+    classification.category === "transaction" ||
+    classification.category === "transaction_and_otp"
+      ? parseTransactionFromSms(message, patterns, otp)
+      : null;
 
   return {
-    matchedSender,
+    classification,
     hasTransactionData: Boolean(tx),
     transaction: tx,
     otp,
@@ -501,14 +526,40 @@ function fnv1aDigest(input: string): string {
   return (hash >>> 0).toString(16).padStart(8, "0");
 }
 
-export function createSmsFingerprint(message: BankSmsMessage): string {
-  if (message.messageId && message.messageId.trim()) {
-    return `id:${message.messageId.trim()}`;
-  }
+/**
+ * Generates deterministic non-reversible candidate fingerprints covering ±60s clock drift
+ * between live BroadcastReceiver SMS timestamps and Android Inbox ContentProvider dates.
+ */
+export function createCandidateSmsFingerprints(message: BankSmsMessage): string[] {
   const normalizedSender = normalizeSenderAddress(message.sender);
-  const normalizedBody = (message.body || "").replace(/\s+/g, " ").trim();
-  const bucket = Math.floor((message.timestamp || 0) / 30_000);
-  return `h:${fnv1aDigest(`${normalizedSender}::${bucket}::${normalizedBody}`)}`;
+  const normalizedBody = normalizeArabicNumerals(message.body || "")
+    .replace(/\s+/g, " ")
+    .trim();
+  const ts = Number.isFinite(message.timestamp) ? message.timestamp : 0;
+  const bucket = Math.floor(ts / 60_000);
+
+  const candidates = [
+    `h:${fnv1aDigest(`${normalizedSender}::${bucket}::${normalizedBody}`)}`,
+  ];
+
+  if (ts > 0) {
+    candidates.push(
+      `h:${fnv1aDigest(`${normalizedSender}::${bucket - 1}::${normalizedBody}`)}`
+    );
+    candidates.push(
+      `h:${fnv1aDigest(`${normalizedSender}::${bucket + 1}::${normalizedBody}`)}`
+    );
+  }
+
+  if (message.messageId && message.messageId.trim()) {
+    candidates.push(`id:${message.messageId.trim()}`);
+  }
+
+  return candidates;
+}
+
+export function createSmsFingerprint(message: BankSmsMessage): string {
+  return createCandidateSmsFingerprints(message)[0];
 }
 
 export class SmsDeduplicator {
@@ -516,12 +567,15 @@ export class SmsDeduplicator {
   private readonly order: string[] = [];
   private readonly maxEntries: number;
 
-  constructor(maxEntries: number = 200) {
+  constructor(maxEntries: number = 400) {
     this.maxEntries = maxEntries;
   }
 
-  hasProcessed(fingerprint: string): boolean {
-    return this.seen.has(fingerprint);
+  hasProcessed(fingerprintOrCandidates: string | string[]): boolean {
+    if (Array.isArray(fingerprintOrCandidates)) {
+      return fingerprintOrCandidates.some((fp) => this.seen.has(fp));
+    }
+    return this.seen.has(fingerprintOrCandidates);
   }
 
   markProcessed(fingerprint: string): void {
@@ -538,12 +592,13 @@ export class SmsDeduplicator {
     isDuplicate: boolean;
     fingerprint: string;
   } {
-    const fingerprint = createSmsFingerprint(message);
-    if (this.seen.has(fingerprint)) {
-      return { isDuplicate: true, fingerprint };
+    const candidates = createCandidateSmsFingerprints(message);
+    const primary = candidates[0];
+    if (this.hasProcessed(candidates)) {
+      return { isDuplicate: true, fingerprint: primary };
     }
-    this.markProcessed(fingerprint);
-    return { isDuplicate: false, fingerprint };
+    this.markProcessed(primary);
+    return { isDuplicate: false, fingerprint: primary };
   }
 
   clear(): void {

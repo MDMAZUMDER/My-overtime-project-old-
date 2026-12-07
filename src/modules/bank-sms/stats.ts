@@ -6,14 +6,35 @@ export interface StatsFilterOptions {
   senderId?: string;
 }
 
+export interface AutoDetectedSenderOption {
+  id: string;
+  label: string;
+}
+
 function roundMoney(value: number): number {
   return Math.round((value + Number.EPSILON) * 100) / 100;
+}
+
+export function deriveDetectedSenders(
+  transactions: BankTransactionRecord[]
+): AutoDetectedSenderOption[] {
+  const map = new Map<string, string>();
+  for (const tx of transactions) {
+    const id = tx.senderId || tx.senderAddress;
+    const label = tx.senderName || tx.senderAddress || "Bank";
+    if (id && !map.has(id)) {
+      map.set(id, label);
+    }
+  }
+  return Array.from(map.entries())
+    .map(([id, label]) => ({ id, label }))
+    .sort((a, b) => a.label.localeCompare(b.label));
 }
 
 export function filterTransactionsByCriteria(
   transactions: BankTransactionRecord[],
   options: {
-    direction?: "all" | "received" | "sent" | "payment";
+    direction?: "all" | "received" | "sent" | "payment" | "review";
     senderId?: string;
     startDate?: string;
     endDate?: string;
@@ -25,8 +46,9 @@ export function filterTransactionsByCriteria(
 
   const filtered = transactions.filter((tx) => {
     if (options.direction && options.direction !== "all") {
-      if (options.direction === "sent") {
-        // Sent filter shows outgoing Sent transactions (and Payments stay under All/Payment or explicit tab)
+      if (options.direction === "review") {
+        if (!tx.needsReview && tx.confidence !== "medium") return false;
+      } else if (options.direction === "sent") {
         if (tx.type !== "sent") return false;
       } else if (tx.type !== options.direction) {
         return false;
@@ -52,6 +74,7 @@ export function filterTransactionsByCriteria(
         tx.senderAddress,
         tx.transactionId,
         tx.maskedAccount,
+        tx.description,
       ]
         .join(" ")
         .toLowerCase();
