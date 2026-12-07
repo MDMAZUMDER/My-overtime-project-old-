@@ -174,24 +174,85 @@ export interface VideoRecorderSession {
   cancel: () => void;
 }
 
-function pickSupportedVideoMimeType(): string {
+function getSupportedVideoMimeCandidates(): string[] {
   if (typeof MediaRecorder === "undefined" || typeof MediaRecorder.isTypeSupported !== "function") {
-    return "";
+    return [];
   }
+  // Prefer WebM first for reliable canvas.captureStream() encoding in Chromium/Android WebView
   const candidates = [
+    "video/webm;codecs=vp8",
+    "video/webm;codecs=vp9",
+    "video/webm",
     "video/mp4;codecs=avc1.42E01E",
     "video/mp4;codecs=avc1",
     "video/mp4",
-    "video/webm;codecs=vp9",
-    "video/webm;codecs=vp8",
-    "video/webm",
   ];
-  return candidates.find((type) => MediaRecorder.isTypeSupported(type)) || "";
+  return candidates.filter((type) => {
+    try {
+      return MediaRecorder.isTypeSupported(type);
+    } catch {
+      return false;
+    }
+  });
+}
+
+function createAndStartMediaRecorder(
+  canvasStream: MediaStream | null,
+  sourceStream: MediaStream,
+  onDataAvailable: (ev: BlobEvent) => void
+): { recorder: MediaRecorder; activeStream: MediaStream; selectedMimeType: string } {
+  const mimeCandidates = getSupportedVideoMimeCandidates();
+  const attempts: Array<{ stream: MediaStream; options?: MediaRecorderOptions; mime: string }> = [];
+
+  if (canvasStream) {
+    for (const mime of mimeCandidates) {
+      attempts.push({
+        stream: canvasStream,
+        options: { mimeType: mime, videoBitsPerSecond: 2_500_000 },
+        mime,
+      });
+      attempts.push({
+        stream: canvasStream,
+        options: { mimeType: mime },
+        mime,
+      });
+    }
+    attempts.push({ stream: canvasStream, mime: "" });
+  }
+
+  for (const mime of mimeCandidates) {
+    attempts.push({
+      stream: sourceStream,
+      options: { mimeType: mime },
+      mime,
+    });
+  }
+  attempts.push({ stream: sourceStream, mime: "" });
+
+  let lastError: unknown = null;
+  for (const attempt of attempts) {
+    try {
+      const rec = attempt.options
+        ? new MediaRecorder(attempt.stream, attempt.options)
+        : new MediaRecorder(attempt.stream);
+      rec.ondataavailable = onDataAvailable;
+      rec.start(200);
+      return {
+        recorder: rec,
+        activeStream: attempt.stream,
+        selectedMimeType: rec.mimeType || attempt.mime || "video/webm",
+      };
+    } catch (err) {
+      lastError = err;
+    }
+  }
+
+  throw lastError instanceof Error ? lastError : new Error("VIDEO_RECORDING_UNSUPPORTED");
 }
 
 /**
  * Starts recording a live watermarked video from the camera preview using Canvas + MediaRecorder.
- * Falls back to raw camera MediaStream if canvas.captureStream is unavailable.
+ * Falls back cleanly across WebM/MP4 MIME types and raw camera MediaStream if needed.
  */
 export function startWatermarkedVideoSession(
   videoEl: HTMLVideoElement,
@@ -229,8 +290,8 @@ export function startWatermarkedVideoSession(
   let rafId = 0;
   let stopped = false;
 
-  const drawFrame = () => {
-    if (stopped || !ctx) return;
+  const drawSingleFrame = () => {
+    if (!ctx) return;
     if (videoEl.readyState >= 2) {
       ctx.drawImage(videoEl, 0, 0, width, height);
 
@@ -258,36 +319,56 @@ export function startWatermarkedVideoSession(
       ctx.fillText(locationText, metrics.textX, metrics.locationY, metrics.maxTextWidth);
       ctx.restore();
     }
-    rafId = requestAnimationFrame(drawFrame);
   };
 
-  let recordStream: MediaStream;
+  const scheduleNextFrame = () => {
+    if (stopped) return;
+    drawSingleFrame();
+    rafId = requestAnimationFrame(scheduleNextFrame);
+  };
+
+  let canvasStream: MediaStream | null = null;
   if (ctx && typeof canvas.captureStream === "function") {
-    drawFrame();
-    recordStream = canvas.captureStream(30);
-  } else {
-    recordStream = sourceStream;
+    try {
+      drawSingleFrame();
+      canvasStream = canvas.captureStream(30);
+    } catch {
+      canvasStream = null;
+    }
   }
 
-  const mimeType = pickSupportedVideoMimeType();
-  const recorder = mimeType
-    ? new MediaRecorder(recordStream, { mimeType, videoBitsPerSecond: 2_500_000 })
-    : new MediaRecorder(recordStream);
-
   const chunks: BlobPart[] = [];
-  recorder.ondataavailable = (ev) => {
-    if (ev.data && ev.data.size > 0) {
-      chunks.push(ev.data);
-    }
-  };
+  let recorder: MediaRecorder;
+  let activeStream: MediaStream;
+  let selectedMimeType: string;
 
-  recorder.start(250);
+  try {
+    const started = createAndStartMediaRecorder(canvasStream, sourceStream, (ev) => {
+      if (ev.data && ev.data.size > 0) {
+        chunks.push(ev.data);
+      }
+    });
+    recorder = started.recorder;
+    activeStream = started.activeStream;
+    selectedMimeType = started.selectedMimeType;
+  } catch (err) {
+    if (canvasStream) {
+      canvasStream.getTracks().forEach((t) => t.stop());
+    }
+    throw err;
+  }
+
+  if (activeStream === canvasStream) {
+    rafId = requestAnimationFrame(scheduleNextFrame);
+  } else if (canvasStream) {
+    canvasStream.getTracks().forEach((t) => t.stop());
+  }
 
   const cleanup = () => {
     stopped = true;
     if (rafId) cancelAnimationFrame(rafId);
-    if (recordStream !== sourceStream) {
-      recordStream.getTracks().forEach((t) => t.stop());
+    if (activeStream !== sourceStream) {
+      activeStream.getTracks().forEach((t) => t.stop());
     }
   };
 
@@ -296,7 +377,7 @@ export function startWatermarkedVideoSession(
       new Promise<RecordedVideoResult>((resolve, reject) => {
         if (recorder.state === "inactive") {
           cleanup();
-          const finalMime = recorder.mimeType || mimeType || "video/webm";
+          const finalMime = recorder.mimeType || selectedMimeType || "video/webm";
           resolve({
             blob: new Blob(chunks, { type: finalMime }),
             mimeType: finalMime,
@@ -308,7 +389,7 @@ export function startWatermarkedVideoSession(
 
         recorder.onstop = () => {
           cleanup();
-          const finalMime = recorder.mimeType || mimeType || "video/webm";
+          const finalMime = recorder.mimeType || selectedMimeType || "video/webm";
           const blob = new Blob(chunks, { type: finalMime });
           resolve({
             blob,
@@ -323,6 +404,13 @@ export function startWatermarkedVideoSession(
         };
 
         try {
+          if (recorder.state === "recording" && typeof recorder.requestData === "function") {
+            try {
+              recorder.requestData();
+            } catch {
+              // Ignore requestData issues on browsers that disallow it right before stop
+            }
+          }
           recorder.stop();
         } catch (err) {
           cleanup();

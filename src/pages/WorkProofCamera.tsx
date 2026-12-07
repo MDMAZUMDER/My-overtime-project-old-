@@ -98,6 +98,8 @@ export default function WorkProofCamera() {
   const [recordingSeconds, setRecordingSeconds] = useState(0);
   const isRecordingRef = useRef(false);
   const pressActiveRef = useRef(false);
+  const activePointerIdRef = useRef<number | null>(null);
+  const handledViaPointerRef = useRef(false);
   const holdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const recorderSessionRef = useRef<VideoRecorderSession | null>(null);
 
@@ -159,6 +161,8 @@ export default function WorkProofCamera() {
       holdTimerRef.current = null;
     }
     pressActiveRef.current = false;
+    activePointerIdRef.current = null;
+    handledViaPointerRef.current = false;
     isRecordingRef.current = false;
     setIsRecording(false);
     setRecordingSeconds(0);
@@ -421,6 +425,7 @@ export default function WorkProofCamera() {
     try {
       const result = await session.stop();
       if (!result.blob || result.blob.size === 0) {
+        showToast("Hold the button longer to record video.", "error");
         return;
       }
 
@@ -451,39 +456,77 @@ export default function WorkProofCamera() {
     }
   }, [settings.timeFormat.use24h, showToast, stopCameraStream]);
 
-  const finishShutterPress = useCallback(() => {
-    if (holdTimerRef.current) {
-      clearTimeout(holdTimerRef.current);
-      holdTimerRef.current = null;
-    }
-    if (!pressActiveRef.current) return;
-    pressActiveRef.current = false;
+  const finishShutterPress = useCallback(
+    (pointerId?: number) => {
+      if (
+        pointerId !== undefined &&
+        activePointerIdRef.current !== null &&
+        pointerId !== activePointerIdRef.current
+      ) {
+        return;
+      }
 
-    if (isRecordingRef.current) {
-      void stopVideoRecording();
-    } else {
-      void handleCapture();
-    }
-  }, [handleCapture, stopVideoRecording]);
+      if (holdTimerRef.current) {
+        clearTimeout(holdTimerRef.current);
+        holdTimerRef.current = null;
+      }
+      if (!pressActiveRef.current) return;
+
+      pressActiveRef.current = false;
+      activePointerIdRef.current = null;
+      handledViaPointerRef.current = true;
+      setTimeout(() => {
+        handledViaPointerRef.current = false;
+      }, 400);
+
+      if (isRecordingRef.current) {
+        void stopVideoRecording();
+      } else {
+        void handleCapture();
+      }
+    },
+    [handleCapture, stopVideoRecording]
+  );
 
   const handleShutterPointerDown = (e: ReactPointerEvent<HTMLButtonElement>) => {
     if (e.button !== undefined && e.button !== 0) return;
     if (!cameraReady || Boolean(cameraError) || isCapturing || isRecordingRef.current) return;
 
     e.preventDefault();
+    handledViaPointerRef.current = false;
     pressActiveRef.current = true;
+    activePointerIdRef.current = e.pointerId;
+
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore if pointer capture is unsupported on this synthetic/WebView event
+    }
+
+    if (holdTimerRef.current) {
+      clearTimeout(holdTimerRef.current);
+    }
     holdTimerRef.current = setTimeout(() => {
       holdTimerRef.current = null;
       if (pressActiveRef.current) {
         startVideoRecording();
       }
-    }, 280);
+    }, 350);
+  };
+
+  const handleShutterClick = () => {
+    if (handledViaPointerRef.current) {
+      handledViaPointerRef.current = false;
+      return;
+    }
+    if (!cameraReady || Boolean(cameraError) || isCapturing || isRecordingRef.current) return;
+    void handleCapture();
   };
 
   useEffect(() => {
-    const onGlobalRelease = () => {
+    const onGlobalRelease = (ev: PointerEvent) => {
       if (pressActiveRef.current) {
-        finishShutterPress();
+        finishShutterPress(ev.pointerId);
       }
     };
     window.addEventListener("pointerup", onGlobalRelease);
@@ -845,14 +888,15 @@ export default function WorkProofCamera() {
       </div>
 
       {/* Bottom Ergonomic Thumb-Zone Shutter Bar */}
-      <div className="px-6 pb-8 pt-4 bg-black flex flex-col items-center">
+      <div className="px-6 pb-8 pt-4 bg-black flex flex-col items-center touch-none select-none">
         <div className="flex items-center justify-center gap-8">
           <button
             type="button"
             disabled={!cameraReady || Boolean(cameraError) || isCapturing}
             onPointerDown={handleShutterPointerDown}
-            onPointerUp={finishShutterPress}
-            onPointerCancel={finishShutterPress}
+            onPointerUp={(e) => finishShutterPress(e.pointerId)}
+            onPointerCancel={(e) => finishShutterPress(e.pointerId)}
+            onClick={handleShutterClick}
             onContextMenu={(e) => e.preventDefault()}
             onKeyDown={(e) => {
               if (e.key === "Enter" || e.key === " ") {
@@ -870,13 +914,13 @@ export default function WorkProofCamera() {
           >
             <div
               className={cn(
-                "flex items-center justify-center transition-all",
+                "pointer-events-none flex items-center justify-center transition-all",
                 isRecording
                   ? "w-8 h-8 rounded-lg bg-red-500"
                   : "w-16 h-16 rounded-full bg-white"
               )}
             >
-              {!isRecording && <Camera className="w-6 h-6 text-black" />}
+              {!isRecording && <Camera className="w-6 h-6 text-black pointer-events-none" />}
             </div>
           </button>
         </div>
