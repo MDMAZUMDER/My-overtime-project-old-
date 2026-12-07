@@ -3,12 +3,14 @@ package My.overtime.app;
 import android.os.Bundle;
 import android.view.KeyEvent;
 import com.getcapacitor.BridgeActivity;
+import My.overtime.app.banksms.BankSmsPlugin;
 
 public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(GallerySaverPlugin.class);
         registerPlugin(VolumeShutterPlugin.class);
+        registerPlugin(BankSmsPlugin.class);
         super.onCreate(savedInstanceState);
     }
 
