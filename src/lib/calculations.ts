@@ -1,4 +1,37 @@
-import { AppSettings, OvertimeEntry } from "../types/app";
+import { AppSettings, DateFormat, OvertimeEntry } from "../types/app";
+
+export const parseLocalDate = (dateStr: string): Date => {
+  if (!dateStr) return new Date(NaN);
+  const dateOnlyMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr.trim());
+  if (dateOnlyMatch) {
+    const year = Number(dateOnlyMatch[1]);
+    const month = Number(dateOnlyMatch[2]);
+    const day = Number(dateOnlyMatch[3]);
+    return new Date(year, month - 1, day);
+  }
+  return new Date(dateStr);
+};
+
+export const formatLocalDateStr = (date: Date): string => {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+};
+
+export const formatDisplayDate = (
+  dateStr: string,
+  dateFormat: DateFormat = "DD/MM/YYYY"
+): string => {
+  const date = parseLocalDate(dateStr);
+  if (Number.isNaN(date.getTime())) return dateStr || "";
+  const day = String(date.getDate()).padStart(2, "0");
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const year = date.getFullYear();
+  return dateFormat === "MM/DD/YYYY"
+    ? `${month}/${day}/${year}`
+    : `${day}/${month}/${year}`;
+};
 
 export const hoursAndMinutesToDecimal = (hours: number, minutes: number): number => {
   const safeHours = Math.max(0, Math.floor(hours || 0));
@@ -83,22 +116,23 @@ export const calculateMonthlyStats = (entries: OvertimeEntry[], settings: AppSet
   const currentYear = now.getFullYear();
   
   const thisMonthEntries = entries.filter(e => {
-    const d = new Date(e.date);
-    return d.getMonth() === currentMonth && d.getFullYear() === currentYear;
+    const d = parseLocalDate(e.date);
+    return !Number.isNaN(d.getTime()) && d.getMonth() === currentMonth && d.getFullYear() === currentYear;
   });
 
   const lastMonth = currentMonth === 0 ? 11 : currentMonth - 1;
   const lastMonthYear = currentMonth === 0 ? currentYear - 1 : currentYear;
 
   const lastMonthEntries = entries.filter(e => {
-    const d = new Date(e.date);
-    return d.getMonth() === lastMonth && d.getFullYear() === lastMonthYear;
+    const d = parseLocalDate(e.date);
+    return !Number.isNaN(d.getTime()) && d.getMonth() === lastMonth && d.getFullYear() === lastMonthYear;
   });
 
   // Group by month-year string for all entries
   const grouped: Record<string, { entries: OvertimeEntry[], stats: any }> = {};
   entries.forEach(e => {
-    const d = new Date(e.date);
+    const d = parseLocalDate(e.date);
+    if (Number.isNaN(d.getTime())) return;
     const key = `${d.getFullYear()}-${d.getMonth() + 1}`;
     if (!grouped[key]) {
       grouped[key] = { entries: [], stats: null };
@@ -145,12 +179,14 @@ export const calculateMonthlyStats = (entries: OvertimeEntry[], settings: AppSet
 
 export const getRecentSummary = (entries: OvertimeEntry[], days: number = 7) => {
   const now = new Date();
-  const cutoff = new Date();
-  cutoff.setDate(now.getDate() - days);
+  const cutoff = new Date(now.getFullYear(), now.getMonth(), now.getDate() - days);
   
   return entries
-    .filter(e => new Date(e.date) >= cutoff)
-    .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+    .filter(e => {
+      const d = parseLocalDate(e.date);
+      return !Number.isNaN(d.getTime()) && d >= cutoff;
+    })
+    .sort((a, b) => parseLocalDate(b.date).getTime() - parseLocalDate(a.date).getTime());
 };
 
 export const getBarChartData = (entries: OvertimeEntry[], days: number = 7) => {
@@ -158,9 +194,8 @@ export const getBarChartData = (entries: OvertimeEntry[], days: number = 7) => {
   const now = new Date();
   
   for (let i = days - 1; i >= 0; i--) {
-    const d = new Date();
-    d.setDate(now.getDate() - i);
-    const dateStr = d.toISOString().split('T')[0];
+    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
+    const dateStr = formatLocalDateStr(d);
     
     const dayEntries = entries.filter(e => e.date === dateStr);
     const totalHours = dayEntries.reduce((acc, curr) => acc + curr.hours, 0);
@@ -180,7 +215,8 @@ export const getPieChartData = (entries: OvertimeEntry[]) => {
   const distribution = days.map(day => ({ name: day, value: 0 }));
   
   entries.forEach(entry => {
-    const d = new Date(entry.date);
+    const d = parseLocalDate(entry.date);
+    if (Number.isNaN(d.getTime())) return;
     const dayIndex = d.getDay();
     distribution[dayIndex].value += entry.hours;
   });

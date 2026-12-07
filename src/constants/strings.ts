@@ -10,6 +10,9 @@ export const STRINGS_DATA = {
       arabic: "Arabic",
       urdu: "Urdu",
       requiredField: "Please fill out this field",
+      selectDate: "Select Date",
+      clear: "Clear",
+      set: "Set",
     },
     tabs: {
       dashboard: "Dashboard",
@@ -235,6 +238,9 @@ export const STRINGS_DATA = {
       arabic: "আরবি (Arabic)",
       urdu: "উর্দু (Urdu)",
       requiredField: "অনুগ্রহ করে এই ঘরটি পূরণ করুন",
+      selectDate: "তারিখ নির্বাচন করুন",
+      clear: "মুছুন",
+      set: "ঠিক আছে",
     },
     tabs: {
       dashboard: "ড্যাশবোর্ড",
@@ -460,6 +466,9 @@ export const STRINGS_DATA = {
       arabic: "العربية (Arabic)",
       urdu: "الأردية (Urdu)",
       requiredField: "يرجى ملء هذا الحقل",
+      selectDate: "اختر التاريخ",
+      clear: "مسح",
+      set: "تعيين",
     },
     tabs: {
       dashboard: "لوحة القيادة",
@@ -511,6 +520,7 @@ export const STRINGS_DATA = {
       deleteEntryConfirm: "هل أنت متأكد أنك تريد حذف سجل الوقت الإضافي هذا؟ لا يمكن التراجع عن هذا الإجراء.",
       downloadPDF: "تحميل PDF",
       sharePDF: "مشاركة PDF",
+      showAll: "عرض الكل",
       reportTitle: "تقرير الوقت الإضافي",
     },
     settings: {
@@ -674,6 +684,9 @@ export const STRINGS_DATA = {
       arabic: "عربی (Arabic)",
       urdu: "اردو (Urdu)",
       requiredField: "براہ کرم اس فیلڈ کو پُر کریں",
+      selectDate: "تاریخ منتخب کریں",
+      clear: "صاف کریں",
+      set: "سیٹ کریں",
     },
     tabs: {
       dashboard: "ڈیش بورڈ",
@@ -725,6 +738,7 @@ export const STRINGS_DATA = {
       deleteEntryConfirm: "کیا آپ واقعی اس اوور ٹائم ریکارڈ کو حذف کرنا چاہتے ہیں؟ اس عمل کو واپس نہیں لیا جا سکتا۔",
       downloadPDF: "PDF ڈاؤن لوڈ کریں",
       sharePDF: "PDF شیئر کریں",
+      showAll: "سب دیکھیں",
       reportTitle: "اوور ٹائم رپورٹ",
     },
     settings: {

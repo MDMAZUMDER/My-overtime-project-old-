@@ -4,7 +4,14 @@ import { Capacitor } from '@capacitor/core';
 import { Filesystem, Directory } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
 import { OvertimeEntry, UserProfile, AppSettings } from '../types/app';
-import { calculateTotalStats, calculateHourlyRate, formatDuration } from '../lib/calculations';
+import {
+  calculateTotalStats,
+  calculateHourlyRate,
+  formatDuration,
+  parseLocalDate,
+  formatLocalDateStr,
+  formatDisplayDate,
+} from '../lib/calculations';
 
 export class PDFService {
   private static async blobToBase64(blob: Blob): Promise<string> {
@@ -20,11 +27,7 @@ export class PDFService {
   }
 
   private static formatDate(dateStr: string): string {
-    const date = new Date(dateStr);
-    const day = String(date.getDate()).padStart(2, '0');
-    const month = String(date.getMonth() + 1).padStart(2, '0');
-    const year = date.getFullYear();
-    return `${day}/${month}/${year}`;
+    return formatDisplayDate(dateStr);
   }
 
   static async generateReport(
@@ -131,7 +134,7 @@ export class PDFService {
 
     doc.setFontSize(10);
     doc.setFont(fontFamily, 'normal');
-    const today = this.formatDate(new Date().toISOString());
+    const today = this.formatDate(formatLocalDateStr(new Date()));
     doc.text(`${PDF_STRINGS.date}: ${today}`, pageWidth / 2, 30, { align: 'center' });
 
     // 2. Profile Info Section (Below header bar)
@@ -194,24 +197,26 @@ export class PDFService {
     yPos += 50;
 
     // 4. Entries Table (Grouped by Month)
-    const groupedEntries: { [key: string]: OvertimeEntry[] } = {};
+    const groupedEntries: { [sortKey: string]: { label: string; entries: OvertimeEntry[] } } = {};
     entries.forEach(e => {
-        const date = new Date(e.date);
+        const date = parseLocalDate(e.date);
+        if (Number.isNaN(date.getTime())) return;
+        const sortKey = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
         // Force English month names
         const monthYear = date.toLocaleString('en-US', { month: 'long', year: 'numeric' });
-        if (!groupedEntries[monthYear]) groupedEntries[monthYear] = [];
-        groupedEntries[monthYear].push(e);
+        if (!groupedEntries[sortKey]) groupedEntries[sortKey] = { label: monthYear, entries: [] };
+        groupedEntries[sortKey].entries.push(e);
     });
 
-    const months = Object.keys(groupedEntries).sort((a, b) => new Date(b).getTime() - new Date(a).getTime());
+    const monthKeys = Object.keys(groupedEntries).sort((a, b) => b.localeCompare(a));
 
-    months.forEach((month, index) => {
+    monthKeys.forEach((monthKey, index) => {
       if (index > 0) yPos = (doc as any).lastAutoTable.finalY + 15;
       
       doc.setTextColor(55, 65, 81);
       doc.setFontSize(12);
       doc.setFont(fontFamily, fontStyle);
-      doc.text(month, margin, yPos - 5);
+      doc.text(groupedEntries[monthKey].label, margin, yPos - 5);
 
       const tableHeaders = [
         PDF_STRINGS.date,
@@ -220,7 +225,7 @@ export class PDFService {
         PDF_STRINGS.note
       ];
 
-      const tableRows = groupedEntries[month].sort((a,b) => new Date(b.date).getTime() - new Date(a.date).getTime()).map(entry => {
+      const tableRows = groupedEntries[monthKey].entries.sort((a,b) => parseLocalDate(b.date).getTime() - parseLocalDate(a.date).getTime()).map(entry => {
         const entryEarnings = entry.hours * (entry.rate || hourlyRate);
         return [
           this.formatDate(entry.date),

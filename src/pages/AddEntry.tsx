@@ -4,8 +4,18 @@ import { StorageService } from "../services/storage";
 import { OvertimeEntry } from "../types/app";
 import { useNavigate, useParams, useLocation, useSearchParams } from "react-router-dom";
 import { ArrowLeft, Save, TrendingUp, BarChart3, Calendar as CalendarIcon, ChevronRight, Clock } from "lucide-react";
-import { format, parseISO } from "date-fns";
-import { calculateHourlyRate, getBarChartData, hoursAndMinutesToDecimal, decimalToHoursAndMinutes, formatDuration, roundCurrency, getEffectiveEntryRate } from "../lib/calculations";
+import {
+  calculateHourlyRate,
+  getBarChartData,
+  hoursAndMinutesToDecimal,
+  decimalToHoursAndMinutes,
+  formatDuration,
+  roundCurrency,
+  getEffectiveEntryRate,
+  parseLocalDate,
+  formatLocalDateStr,
+  formatDisplayDate,
+} from "../lib/calculations";
 import { ValidationTooltip } from "../components/ui/ValidationTooltip";
 import Calendar from "../components/Calendar";
 import { motion, AnimatePresence } from "motion/react";
@@ -44,7 +54,7 @@ export default function AddEntry() {
   }, [entries]);
 
   const [entry, setEntry] = useState<Partial<OvertimeEntry>>({
-    date: (location.state as { date?: string } | null)?.date || new Date().toISOString().split('T')[0],
+    date: (location.state as { date?: string } | null)?.date || formatLocalDateStr(new Date()),
     hours: 0,
     note: "",
   });
@@ -83,12 +93,20 @@ export default function AddEntry() {
 
   const handleSave = async (e: FormEvent) => {
     e.preventDefault();
-    if (!entry.date || totalDecimalHours <= 0) {
+    if (!entry.date) {
+      triggerValidation('date', STRINGS.addEntry.invalidInput);
+      return;
+    }
+    if (totalDecimalHours <= 0) {
       triggerValidation('hours', STRINGS.addEntry.invalidInput);
       return;
     }
 
-    const entryId = id || crypto.randomUUID();
+    const entryId =
+      id ||
+      (typeof crypto !== "undefined" && crypto.randomUUID
+        ? crypto.randomUUID()
+        : `entry_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`);
     const effectiveRate = id
       ? getEffectiveEntryRate(entry as OvertimeEntry, hourlyRate)
       : hourlyRate;
@@ -116,7 +134,14 @@ export default function AddEntry() {
 
     await StorageService.saveEntry(newEntry);
 
-    navigate("/reports");
+    const updatedTopRecent = StorageService.getEntries()
+      .sort((a, b) => parseLocalDate(b.date).getTime() - parseLocalDate(a.date).getTime())
+      .slice(0, 4);
+    const isVisibleInRecent = updatedTopRecent.some((item) => item.id === newEntry.id);
+
+    navigate("/reports", {
+      state: isVisibleInRecent ? undefined : { activeTab: "all" },
+    });
   };
 
   return (
@@ -137,12 +162,13 @@ export default function AddEntry() {
               <Calendar 
                 selectedDate={entry.date || ""} 
                 onDateSelect={(date) => {
-                  setEntry({ ...entry, date });
+                  setEntry((prev) => ({ ...prev, date }));
                 }}
                 onCancel={() => setShowCalendar(false)}
-                onClear={() => setEntry({ ...entry, date: "" })}
+                onClear={() => setEntry((prev) => ({ ...prev, date: "" }))}
                 onSet={() => setShowCalendar(false)}
                 highlightedDates={calendarHighlightedDates}
+                weekStart={settings.timeFormat.weekStart}
                 STRINGS={STRINGS}
               />
             </div>
@@ -171,10 +197,14 @@ export default function AddEntry() {
           >
             <div className="flex items-center space-x-3">
               <CalendarIcon className="w-5 h-5 text-primary" />
-              <span>{entry.date ? format(parseISO(entry.date), 'dd/MM/yyyy') : STRINGS.common?.selectDate || "Select Date"}</span>
+              <span>{entry.date ? formatDisplayDate(entry.date, settings.timeFormat.dateFormat) : STRINGS.common?.selectDate || "Select Date"}</span>
             </div>
             <ChevronRight className="w-4 h-4 opacity-40" />
           </button>
+          <ValidationTooltip 
+            isVisible={showValidation.field === 'date'} 
+            message={showValidation.message} 
+          />
         </div>
 
         <div className="space-y-3 relative">

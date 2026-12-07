@@ -4,7 +4,14 @@ import { StorageService } from "../services/storage";
 import { UserProfile, OvertimeEntry } from "../types/app";
 import { User, TrendingUp, Clock, Calendar as CalendarIcon, ChevronRight } from "lucide-react";
 import { Link } from "react-router-dom";
-import { calculateTotalStats, calculateEntryEarnings, getEffectiveEntryRate, formatDuration } from "../lib/calculations";
+import {
+  calculateTotalStats,
+  calculateEntryEarnings,
+  getEffectiveEntryRate,
+  formatDuration,
+  parseLocalDate,
+  formatDisplayDate,
+} from "../lib/calculations";
 import Logo from "../components/Logo";
 import { Tooltip } from "../components/ui/Tooltip";
 
@@ -37,16 +44,12 @@ export default function Dashboard() {
   }, [entries, settings]);
 
   const formatDate = (dateStr: string) => {
-    const date = new Date(dateStr);
-    const day = String(date.getDate()).padStart(2, '0');
-    const month = String(date.getMonth() + 1).padStart(2, '0');
-    const year = date.getFullYear();
-    return `${day}/${month}/${year}`;
+    return formatDisplayDate(dateStr, settings.timeFormat.dateFormat);
   };
 
   const recentEntries = useMemo(() => {
     return [...entries]
-      .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
+      .sort((a, b) => parseLocalDate(b.date).getTime() - parseLocalDate(a.date).getTime())
       .slice(0, 4);
   }, [entries]);
 
@@ -159,7 +162,7 @@ export default function Dashboard() {
       <div className="space-y-4">
         <div className="flex items-center justify-between">
           <h2 className="text-lg font-bold text-on-surface">{STRINGS.dashboard.recentEntries}</h2>
-          <Link to="/reports" className="text-xs font-bold text-primary uppercase tracking-wider">{STRINGS.dashboard.viewAll}</Link>
+          <Link to="/reports" state={{ activeTab: "all" }} className="text-xs font-bold text-primary uppercase tracking-wider">{STRINGS.dashboard.viewAll}</Link>
         </div>
         
         {recentEntries.length > 0 ? (
@@ -170,7 +173,11 @@ export default function Dashboard() {
                 getEffectiveEntryRate(entry, stats.hourlyRate)
               );
               return (
-                <div key={entry.id} className="bg-surface-variant/30 border border-outline/10 p-4 rounded-2xl flex items-center justify-between">
+                <Link
+                  key={entry.id}
+                  to={`/edit/${entry.id}`}
+                  className="bg-surface-variant/30 border border-outline/10 p-4 rounded-2xl flex items-center justify-between hover:bg-surface-variant/50 active:scale-[0.99] transition-all"
+                >
                   <div className="flex items-center space-x-3">
                     <div className="p-2 bg-surface rounded-xl">
                       <CalendarIcon className="w-4 h-4 text-on-surface-variant opacity-60" />
@@ -184,12 +191,13 @@ export default function Dashboard() {
                       </p>
                     </div>
                   </div>
-                  <div className="text-right">
+                  <div className="flex items-center space-x-2 text-right">
                     <p className="text-sm font-bold text-primary">
                       {settings.overtime.currency} {entryEarnings.toFixed(2)}
                     </p>
+                    <ChevronRight className="w-4 h-4 text-on-surface-variant/40" />
                   </div>
-                </div>
+                </Link>
               );
             })}
           </div>

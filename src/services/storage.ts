@@ -5,7 +5,7 @@ import {
   OvertimeEntry,
   HistoryEntry,
 } from "../types/app";
-import { calculateTotalStats } from "../lib/calculations";
+import { calculateTotalStats, parseLocalDate, formatLocalDateStr } from "../lib/calculations";
 
 const KEYS = {
   SETTINGS: "ot_tracker_settings",
@@ -147,14 +147,17 @@ export const StorageService = {
     if (entries.length === 0) return null;
 
     const sortedEntries = [...entries].sort(
-      (a, b) => new Date(a.date).getTime() - new Date(b.date).getTime()
+      (a, b) => parseLocalDate(a.date).getTime() - parseLocalDate(b.date).getTime()
     );
     const startDate = sortedEntries[0].date;
     const endDate = sortedEntries[sortedEntries.length - 1].date;
     const closedAt = new Date().toISOString();
 
     const historyEntry: HistoryEntry = {
-      id: crypto.randomUUID(),
+      id:
+        typeof crypto !== "undefined" && crypto.randomUUID
+          ? crypto.randomUUID()
+          : `hist_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`,
       startDate,
       endDate,
       totalHours,
@@ -206,7 +209,7 @@ export const StorageService = {
     }
 
     const sortedEntries = existingEntries.sort(
-      (a, b) => new Date(a.date).getTime() - new Date(b.date).getTime()
+      (a, b) => parseLocalDate(a.date).getTime() - parseLocalDate(b.date).getTime()
     );
 
     const stats = calculateTotalStats(sortedEntries, this.getSettings());
@@ -237,7 +240,7 @@ export const StorageService = {
     const currentPeriod = history[0];
     const remainingEntries = currentPeriod.entries
       .filter((e) => e.id !== entryId)
-      .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
+      .sort((a, b) => parseLocalDate(a.date).getTime() - parseLocalDate(b.date).getTime());
 
     if (remainingEntries.length === 0) {
       const nextHistory = history.slice(1);
@@ -277,7 +280,7 @@ export const StorageService = {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `overtime_tracker_backup_${new Date().toISOString().split("T")[0]}.json`;
+    a.download = `overtime_tracker_backup_${formatLocalDateStr(new Date())}.json`;
     document.body.appendChild(a);
     a.click();
     setTimeout(() => {

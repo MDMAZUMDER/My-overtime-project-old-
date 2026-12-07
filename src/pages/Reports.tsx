@@ -5,7 +5,15 @@ import { StorageService } from "../services/storage";
 import { OvertimeEntry, HistoryEntry } from "../types/app";
 import { Calendar, Clock, FileText, Trash2, Edit2, AlertCircle, TrendingUp, Download, Loader2, ArrowLeft, History, CheckCircle2, Plus } from "lucide-react";
 import { useNavigate, useLocation } from "react-router-dom";
-import { calculateTotalStats, calculateHourlyRate, calculateEntryEarnings, getEffectiveEntryRate, formatDuration } from "../lib/calculations";
+import {
+  calculateTotalStats,
+  calculateHourlyRate,
+  calculateEntryEarnings,
+  getEffectiveEntryRate,
+  formatDuration,
+  parseLocalDate,
+  formatDisplayDate,
+} from "../lib/calculations";
 import { PDFService } from "../services/pdf";
 import { Tooltip } from "../components/ui/Tooltip";
 
@@ -23,6 +31,15 @@ export default function Reports() {
   const settings = StorageService.getSettings();
 
   useEffect(() => {
+    if (navState?.activeTab) {
+      setActiveTab(navState.activeTab);
+    }
+    if (navState?.expandedHistoryId) {
+      setExpandedHistoryId(navState.expandedHistoryId);
+    }
+  }, [navState?.activeTab, navState?.expandedHistoryId]);
+
+  useEffect(() => {
     const handleEntriesChange = () => setEntries(StorageService.getEntries());
     const handleHistoryChange = () => setHistory(StorageService.getHistory());
     window.addEventListener("entriesChanged", handleEntriesChange);
@@ -34,36 +51,29 @@ export default function Reports() {
   }, []);
 
   const formatDate = (dateStr: string) => {
-    const date = new Date(dateStr);
-    const day = String(date.getDate()).padStart(2, '0');
-    const month = String(date.getMonth() + 1).padStart(2, '0');
-    const year = date.getFullYear();
-    return `${day}/${month}/${year}`;
+    return formatDisplayDate(dateStr, settings.timeFormat.dateFormat);
   };
 
   const filteredEntries = useMemo(() => {
-    const now = new Date();
-    const sorted = [...entries].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+    const sorted = [...entries].sort(
+      (a, b) => parseLocalDate(b.date).getTime() - parseLocalDate(a.date).getTime()
+    );
 
     if (activeTab === "recent") {
       return sorted.slice(0, 4);
     }
 
     if (activeTab === "weekly") {
-      // Req #5: Only show the latest week's data
       if (sorted.length === 0) return [];
-      
-      const latestEntryDate = new Date(sorted[0].date);
-      const startOfWeek = new Date(latestEntryDate);
-      startOfWeek.setDate(latestEntryDate.getDate() - 7);
-      
-      return sorted.filter(e => new Date(e.date) > startOfWeek);
-    }
 
-    if (activeTab === "monthly") {
-      const oneMonthAgo = new Date();
-      oneMonthAgo.setMonth(now.getMonth() - 1);
-      return sorted.filter(e => new Date(e.date) >= oneMonthAgo);
+      const latestEntryDate = parseLocalDate(sorted[0].date);
+      const startOfWeek = new Date(
+        latestEntryDate.getFullYear(),
+        latestEntryDate.getMonth(),
+        latestEntryDate.getDate() - 7
+      );
+
+      return sorted.filter((e) => parseLocalDate(e.date) > startOfWeek);
     }
 
     return sorted;
@@ -81,13 +91,22 @@ export default function Reports() {
 
   const groupedByMonth = useMemo(() => {
     const groups: { [key: string]: { sortKey: string; label: string; entries: OvertimeEntry[] } } = {};
-    
+    const locale =
+      settings.language === "bn"
+        ? "bn-BD"
+        : settings.language === "ar"
+          ? "ar-SA"
+          : settings.language === "ur"
+            ? "ur-PK"
+            : "en-US";
+
     entries.forEach(entry => {
-      const date = new Date(entry.date);
+      const date = parseLocalDate(entry.date);
+      if (Number.isNaN(date.getTime())) return;
       const year = date.getFullYear();
       const monthIndex = date.getMonth();
       const sortKey = `${year}-${String(monthIndex + 1).padStart(2, '0')}`;
-      const label = date.toLocaleString('default', { month: 'long', year: 'numeric' });
+      const label = date.toLocaleString(locale, { month: 'long', year: 'numeric' });
       if (!groups[sortKey]) groups[sortKey] = { sortKey, label, entries: [] };
       groups[sortKey].entries.push(entry);
     });
@@ -96,10 +115,11 @@ export default function Reports() {
     return Object.values(groups)
       .sort((a, b) => b.sortKey.localeCompare(a.sortKey))
       .map(group => ({
+        sortKey: group.sortKey,
         month: group.label,
-        entries: group.entries.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
+        entries: group.entries.sort((a, b) => parseLocalDate(b.date).getTime() - parseLocalDate(a.date).getTime())
       }));
-  }, [entries]);
+  }, [entries, settings.language]);
 
   // Find month with highest amount of data (most entries)
   const busiestMonthData = useMemo(() => {
@@ -160,6 +180,7 @@ export default function Reports() {
     { id: "recent", label: STRINGS.reports.recent },
     { id: "weekly", label: STRINGS.reports.weekly },
     { id: "monthly", label: STRINGS.reports.monthly },
+    { id: "all", label: STRINGS.reports.showAll || "All" },
     { id: "history", label: STRINGS.reports.history },
   ];
 
@@ -186,7 +207,7 @@ export default function Reports() {
           <Tooltip content={STRINGS.reports.downloadPDF} position="bottom">
             <button
               id="header-export-btn"
-              onClick={() => handleExport('open', [...entries].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()), STRINGS.reports.reportTitle)}
+              onClick={() => handleExport('open', [...entries].sort((a, b) => parseLocalDate(b.date).getTime() - parseLocalDate(a.date).getTime()), STRINGS.reports.reportTitle)}
               disabled={isExporting || entries.length === 0}
               className="p-2 bg-surface-variant/50 text-on-surface-variant rounded-full hover:bg-primary/10 hover:text-primary transition-all disabled:opacity-30"
             >
@@ -256,7 +277,7 @@ export default function Reports() {
             history.map((item, index) => {
               const isLatestPeriod = index === 0;
               const sortedSubEntries = [...item.entries].sort(
-                (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()
+                (a, b) => parseLocalDate(b.date).getTime() - parseLocalDate(a.date).getTime()
               );
               return (
               <div 
@@ -390,15 +411,15 @@ export default function Reports() {
             </div>
             )}
           </div>
-        ) : activeTab === "monthly" ? (
+        ) : activeTab === "monthly" && groupedByMonth.length > 0 ? (
           <div className="space-y-8">
             {groupedByMonth.map((group) => (
-              <div key={group.month} className="space-y-4">
+              <div key={group.sortKey} className="space-y-4">
                 <div className="flex items-center justify-between px-2">
                   <h3 className="text-sm font-black text-on-surface-variant uppercase tracking-widest">{group.month}</h3>
-                  {busiestMonthData?.month === group.month && (
+                  {busiestMonthData?.sortKey === group.sortKey && (
                     <span className="bg-primary/10 text-primary text-[10px] font-bold px-2 py-0.5 rounded-full border border-primary/20">
-                      {STRINGS.reports.recent || "Busiest"}
+                      {STRINGS.reports.busiestMonth || STRINGS.reports.recent || "Busiest"}
                     </span>
                   )}
                 </div>
@@ -419,7 +440,7 @@ export default function Reports() {
               </div>
             ))}
           </div>
-        ) : filteredEntries.length > 0 ? (
+        ) : activeTab !== "monthly" && filteredEntries.length > 0 ? (
           <div className="space-y-3">
             {filteredEntries.map((entry) => (
               <EntryCard 
