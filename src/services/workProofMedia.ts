@@ -72,10 +72,13 @@ export async function startInAppCameraStream(
       const currentTrack = initialStream.getVideoTracks()[0];
       selectedDeviceId = currentTrack?.getSettings()?.deviceId;
 
-      // On Android devices with multiple lenses, ensure a rear/back camera is active when preferFacing === 'environment'
+      // On Android devices with multiple lenses, only switch if the active track is explicitly front-facing
       if (preferFacing === "environment" && videoInputs.length > 1) {
         const currentFacing = currentTrack?.getSettings()?.facingMode;
-        if (currentFacing !== "environment") {
+        const currentLabel = currentTrack?.label || "";
+        const isExplicitFront =
+          currentFacing === "user" || /front|user|selfie/i.test(currentLabel);
+        if (isExplicitFront) {
           const rearDevice = videoInputs.find((d) =>
             /back|rear|environment/i.test(d.label)
           );
