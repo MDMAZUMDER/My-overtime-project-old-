@@ -2,7 +2,7 @@ import { useStrings } from "../hooks/useStrings";
 import { useEffect, useState, useMemo } from "react";
 import { StorageService } from "../services/storage";
 import { UserProfile, OvertimeEntry } from "../types/app";
-import { User, TrendingUp, Clock, Calendar as CalendarIcon, ChevronRight, MessageSquareText } from "lucide-react";
+import { User, TrendingUp, Clock, Calendar as CalendarIcon, ChevronRight } from "lucide-react";
 import { Link } from "react-router-dom";
 import {
   calculateTotalStats,
@@ -14,7 +14,6 @@ import {
 } from "../lib/calculations";
 import Logo from "../components/Logo";
 import { Tooltip } from "../components/ui/Tooltip";
-import { BANK_SMS_ROUTE } from "../modules/bank-sms";
 
 export default function Dashboard() {
   const STRINGS = useStrings();
@@ -159,19 +158,6 @@ export default function Dashboard() {
           <ChevronRight className="w-4 h-4 text-amber-500" />
         </Link>
       )}
-
-      <Link
-        to={BANK_SMS_ROUTE}
-        className="bg-surface-variant/30 border border-outline/10 p-4 rounded-2xl flex items-center justify-between hover:bg-surface-variant/50 active:scale-[0.99] transition-all"
-      >
-        <div className="flex items-center space-x-3">
-          <div className="p-2 bg-primary/10 rounded-xl">
-            <MessageSquareText className="w-4 h-4 text-primary" />
-          </div>
-          <span className="text-sm font-bold text-on-surface">Bank SMS</span>
-        </div>
-        <ChevronRight className="w-4 h-4 text-on-surface-variant/40" />
-      </Link>
 
       <div className="space-y-4">
         <div className="flex items-center justify-between">

@@ -12,7 +12,6 @@ import Reports from "./pages/Reports";
 import Settings from "./pages/Settings";
 import Profile from "./pages/Profile";
 import WorkProofCamera from "./pages/WorkProofCamera";
-import { BankSmsScreen } from "./modules/bank-sms";
 import { Capacitor } from '@capacitor/core';
 import { CapacitorUpdater } from '@capgo/capacitor-updater';
 import { App as CapApp } from '@capacitor/app';
@@ -67,7 +66,6 @@ export default function App() {
           <Route path="edit/:id" element={<AddEntry />} />
           <Route path="reports" element={<Reports />} />
           <Route path="work-proof" element={<WorkProofCamera />} />
-          <Route path="bank-sms" element={<BankSmsScreen />} />
           <Route path="settings" element={<Settings />} />
           <Route path="profile" element={<Profile />} />
           <Route path="settings/language" element={<LanguageSettings />} />
